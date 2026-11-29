@@ -55,7 +55,8 @@ Try it locally with sample data: `MONGODB_URI=mongodb://localhost:27017/bcc_demo
 Everything is under **Manage › This week**, one step at a time:
 
 1. **New match** — pick a fixture, or *A match that isn't listed* to choose any two teams (create a team right there).
-2. **Who's playing** — tick everyone and Save once. *Paste a list* ticks names copied from WhatsApp (it asks when a name
+2. **Who's playing** — open *Pick players ▾*, tick everyone, set groups from the dropdown on each row (or tick several rows and
+   *Change to…*), and Save once. Group changes are for this match unless you tick *usual group*. *Paste a list* ticks names copied from WhatsApp (it asks when a name
    isn't certain); *New player* adds someone with a group and a login.
 3. **Close voting.** Players can still be ticked afterwards, until the auction is created.
 4. **Mark attendance** — tick, Save. Reopen any match later in **All tools › Attendance** to correct it; nobody is counted twice.

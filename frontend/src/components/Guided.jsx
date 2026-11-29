@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { Link } from "react-router-dom";
 import Navbar from "./Navbar";
 import { Check, X } from "lucide-react";
@@ -7,6 +8,7 @@ import { STEP_KEYS, STEP_TITLES, computeSteps, wasShared } from "../utils/week";
 // pages/admin/steps/*).
 
 export function Shell({ stepKey, match, children }) {
+  useEffect(() => { window.scrollTo(0, 0); }, [stepKey]); // each step opens at its top
   const n = STEP_KEYS.indexOf(stepKey) + 1;
   const steps = match ? computeSteps(match, { shared: wasShared(match.slot_id) }) : [];
   const back = match ? `/manage?slot=${match.slot_id}` : "/manage";
