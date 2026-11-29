@@ -7,7 +7,7 @@ import { Check, X } from "lucide-react";
 // The match's players by group. Each row has a group dropdown; tick several
 // rows to change them together. `onMove(ids, group, usual)` — usual = also
 // make it their usual group. extra: [[value, text]] actions besides groups.
-export default function GroupBoard({ players, onMove, extra = [], onExtra, disabled, allowUsual = true }) {
+export default function GroupBoard({ players, onMove, extra = [], onExtra, disabled, allowUsual = true, showEmpty = false, renderAdd }) {
   const [ticked, setTicked] = useState(new Set());
   const [usual, setUsual] = useState(false);
   const ids = players.map((p) => p.id).join(",");
@@ -32,7 +32,7 @@ export default function GroupBoard({ players, onMove, extra = [], onExtra, disab
     <div>
       {[...CATEGORY_ORDER, null].map((g) => {
         const here = players.filter((p) => (p.group || null) === g).sort((a, b) => a.name.localeCompare(b.name));
-        if (!here.length) return null;
+        if (!here.length && !(g && showEmpty)) return null;
         const odd = !g || here.length % 2 === 1;
         const all = here.every((p) => ticked.has(p.id));
         return (
@@ -41,7 +41,7 @@ export default function GroupBoard({ players, onMove, extra = [], onExtra, disab
               <CategoryTag category={g} />
               <span className="flex-1 font-extrabold text-brand-ink">{g ? groupName(g) : "No group yet"} · {here.length}</span>
               <span className={`text-xs font-extrabold ${odd ? "text-[#7a4f00] bg-[#fff3d1] rounded-full px-2 py-0.5" : "text-pitch-700"}`}>{!g ? "needs a group" : odd ? "odd" : "even"}</span>
-              {!disabled && <button type="button" className="min-h-[44px] px-2 text-sm font-bold text-brand-navy" onClick={() => setMany(here, !all)}>{all ? "Untick" : "Tick all"}</button>}
+              {!disabled && here.length > 0 && <button type="button" className="min-h-[44px] px-2 text-sm font-bold text-brand-navy" onClick={() => setMany(here, !all)}>{all ? "Untick" : "Tick all"}</button>}
             </div>
             <ul className="divide-y divide-brand-line">
               {here.map((p) => {
@@ -64,6 +64,7 @@ export default function GroupBoard({ players, onMove, extra = [], onExtra, disab
                 );
               })}
             </ul>
+            {g && renderAdd && renderAdd(g)}
           </section>
         );
       })}

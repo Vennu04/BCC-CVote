@@ -79,17 +79,3 @@ export function BigLink({ to, kind = "green", children }) {
 }
 
 export const Card = ({ children, className = "" }) => <div className={`bg-white rounded-2xl shadow-soft p-4 mb-3 ${className}`}>{children}</div>;
-
-export function Count3({ a, b, c }) {
-  return (
-    <div className="grid grid-cols-3 gap-2 mb-3">
-      {[[a, "In", "text-pitch-700"], [b, "Out", "text-[#b42318]"], [c, "No answer", "text-brand-navy"]].map(([v, l, tone]) => (
-        <div key={l} className="bg-white rounded-2xl shadow-soft py-3 text-center">
-          <span className={`block font-display font-extrabold text-[34px] leading-none tabular-nums ${tone}`}>{v ?? "—"}</span>
-          <span className="block text-xs font-bold text-brand-muted mt-1">{l}</span>
-        </div>
-      ))}
-    </div>
-  );
-}
-
