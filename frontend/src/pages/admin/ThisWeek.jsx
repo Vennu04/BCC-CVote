@@ -14,7 +14,7 @@ const POLL_MS = 15000;
 const extrasFor = (slotId) => ({ shared: wasShared(slotId) });
 
 // Manage › This week — the Control Centre as a checklist. Each match walks
-// the same 7 steps; the next one lights up, finished ones turn green, and a
+// the same steps; the next one lights up, finished ones turn green, and a
 // step that can't be done yet says why. Every step opens a guided screen
 // (GuidedSteps.jsx); every other admin page lives under All tools.
 export default function ThisWeek() {

@@ -9,42 +9,28 @@ const base = {
 const states = (m, x) => Object.fromEntries(computeSteps(m, x).map((s) => [s.key, s.state]));
 
 describe("This week steps", () => {
-  it("while voting is open: watch votes is next, later steps locked", () => {
+  it("while voting is open: players and groups is next, later steps locked", () => {
     const s = states(base);
-    expect(s.setup).toBe("done");
-    expect(s.votes).toBe("now");
-    expect(s.close).toBe("open");
-    expect(s.attend).toBe("locked");
-    expect(s.odd).toBe("open"); // groups can be fixed before voting closes
-    expect(s.start).toBe("locked");
-    expect(s.share).toBe("locked");
+    expect(s).toEqual({ setup: "done", votes: "now", attend: "locked", start: "locked", share: "locked" });
   });
 
-  it("voting not open yet locks the vote steps too", () => {
-    const s = states({ ...base, voting: { state: "scheduled" } });
-    expect(s.votes).toBe("locked");
-    expect(s.close).toBe("locked");
-    expect(Object.values(s)).not.toContain("now");
+  it("players can be picked even before voting opens", () => {
+    expect(states({ ...base, voting: { state: "scheduled" } }).votes).toBe("now");
   });
 
-  it("after closing: attendance is next; odd groups block the start", () => {
+  it("closed but odd, or someone with no group: still on players and groups", () => {
     const m = { ...base, voting: { state: "closed" }, odd_groups: ["power"] };
-    const s = states(m);
-    expect(s.votes).toBe("done");
-    expect(s.close).toBe("done");
-    expect(s.attend).toBe("now");
-    expect(s.odd).toBe("open");
-    expect(s.start).toBe("locked");
-    expect(computeSteps(m).find((x) => x.key === "odd").detail).toBe("Power All-rounders is odd");
+    expect(states(m).votes).toBe("now");
+    expect(states(m).start).toBe("locked");
+    expect(computeSteps(m).find((x) => x.key === "votes").detail).toContain("Power All-rounders is odd");
+    expect(states({ ...m, odd_groups: [], counts: { ...m.counts, uncategorised: 1 } }).votes).toBe("now");
+    expect(states({ ...m, auction: { id: "a", status: "pending" } }).votes).toBe("done");
   });
 
-  it("even groups and saved attendance make starting the auction next", () => {
-    // Sit-outs and group moves are saved on the server, so odd_groups is already empty here.
-    const m = { ...base, voting: { state: "closed" }, odd_groups: [], attendance_saved: true };
-    const s = states(m);
-    expect(s.attend).toBe("done");
-    expect(s.odd).toBe("done");
-    expect(s.start).toBe("now");
+  it("closed and even: attendance, then the auction", () => {
+    const m = { ...base, voting: { state: "closed" } };
+    expect(states(m)).toMatchObject({ votes: "done", attend: "now", start: "open" });
+    expect(states({ ...m, attendance_saved: true })).toMatchObject({ attend: "done", start: "now" });
   });
 
   it("has no duty step — any admin can run the auction", () => {
