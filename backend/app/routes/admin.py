@@ -1017,16 +1017,32 @@ def remove_league_match(match_id):
     return jsonify({"message": "Match removed"})
 
 
+def _free_player_code(name):
+    """A login code from the name ("Mahesh K" -> MAHES, MAHES2, ...) so an
+    admin adding someone at the ground doesn't have to invent one."""
+    base = "".join(ch for ch in name.upper() if ch.isascii() and ch.isalnum())[:5] or "PLYR"
+    code, n = base, 2
+    while mongo.db.users.find_one({"team_code": code}):
+        code, n = f"{base}{n}", n + 1
+    return code
+
+
 @admin_bp.route("/players", methods=["POST"])
 @admin_required
 def add_player():
     data = request.get_json(silent=True) or {}
-    name = (data.get("name") or "").strip()
+    name = " ".join((data.get("name") or "").split())
     team_code = (data.get("team_code") or "").strip().upper()
+    if name and not team_code and data.get("auto_code") is True:
+        team_code = _free_player_code(name)
     password = data.get("password") or team_code.lower()
 
     if not name or not team_code:
         return jsonify({"error": "name and team_code are required"}), 400
+
+    category = data.get("auction_category") or None
+    if category and category not in AUCTION_CATEGORIES:
+        return jsonify({"error": f"auction_category must be one of {sorted(AUCTION_CATEGORIES)}"}), 400
 
     if mongo.db.users.find_one({"team_code": team_code}):
         return jsonify({"error": "Player code already exists"}), 409
@@ -1037,6 +1053,7 @@ def add_player():
         "password_hash": generate_password_hash(password),
         "role": "player",
         "is_player": True,
+        **({"auction_category": category} if category else {}),
         "is_active": True,
         "must_change_password": True,
         "created_at": utcnow(),

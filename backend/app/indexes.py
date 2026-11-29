@@ -24,6 +24,7 @@ INDEX_SPECS = [
     ("auction_bids", "auction_id", {}),
     ("auction_release_log", "auction_id", {}),
     ("attendance_credits", [("slot_id", 1), ("window_id", 1)], {}),
+    ("attendance_credits", [("slot_id", 1), ("window_id", 1), ("user_id", 1)], {"unique": True}),
     ("league_matches", "created_at", {}),
     ("push_subscriptions", "endpoint", {"unique": True}),
     ("push_subscriptions", "user_id", {}),
