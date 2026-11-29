@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import toast from "react-hot-toast";
 import api from "../../utils/api";
+import AddGroup from "./AddGroup";
 import CaptainPicker from "../CaptainPicker";
 import CheckboxList from "../CheckboxList";
 import ConfirmDialog from "../ConfirmDialog";
@@ -46,7 +47,7 @@ export default function TeamsPanel({ tournament, teams, onChange, readOnly, star
           ))}
         </div>
       )}
-      {adding === "new" && <NewTeam base={base} groups={tournament.groups} onDone={done} />}
+      {adding === "new" && <NewTeam base={base} tournament={tournament} onChange={onChange} onDone={done} />}
       {adding === "tick" && <PastTeams base={base} teams={teams} onDone={(d, m) => { done(d, m); setAdding(null); }} />}
       {adding === "copy" && <CopyTeams base={base} tournament={tournament} onDone={(d, m) => { done(d, m); setAdding(null); }} />}
 
@@ -80,8 +81,9 @@ export default function TeamsPanel({ tournament, teams, onChange, readOnly, star
   );
 }
 
-function NewTeam({ base, groups, onDone }) {
+function NewTeam({ base, tournament, onChange, onDone }) {
   const [name, setName] = useState("");
+  const groups = tournament.groups;
   const [group, setGroup] = useState("");
   const [captain, setCaptain] = useState(null);
   const [picking, setPicking] = useState(false);
@@ -104,6 +106,7 @@ function NewTeam({ base, groups, onDone }) {
           {groups.map((g) => <option key={g} value={g}>Group {g}</option>)}
         </select>
       </div>
+      <AddGroup tournamentId={tournament.id} groups={groups} onAdded={(g, data) => { onChange(data); setGroup(g); }} />
       <button type="button" className="btn-primary w-full min-h-[48px]" disabled={busy || !name.trim()} onClick={add}>{busy ? "Adding…" : "Add team"}</button>
       {picking && <CaptainPicker onPick={(p) => { setCaptain(p); setPicking(false); }} onCancel={() => setPicking(false)} />}
     </div>

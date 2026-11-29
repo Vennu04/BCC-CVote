@@ -1,11 +1,12 @@
 import { useState } from "react";
 import toast from "react-hot-toast";
 import api from "../../utils/api";
+import AddGroup from "./AddGroup";
 import CheckboxList from "../CheckboxList";
 import ConfirmDialog from "../ConfirmDialog";
 import { useConfirm } from "../../hooks/useConfirm";
 import { groupLabel } from "../../utils/groupLabel";
-import { Pencil, Plus, Shuffle, X } from "lucide-react";
+import { Pencil, Shuffle, X } from "lucide-react";
 
 // Tick teams, tap a group: they all move there. Plus shuffle, add, rename, remove.
 export default function GroupAssigner({ tournament, teams, onChange, readOnly }) {
@@ -30,7 +31,6 @@ export default function GroupAssigner({ tournament, teams, onChange, readOnly })
   const assign = (group) => run(() => api.post(`${base}/groups/assign`, { assignments: Object.fromEntries([...sel].map((id) => [id, group])) }), `${sel.size} moved to ${groupLabel(group)}`);
   const shuffle = () => requestConfirm(`Shuffle all ${teams.length} teams evenly into ${count} group${count === 1 ? "" : "s"}? Their current groups will change.`,
     () => run(() => api.post(`${base}/groups/auto`, { count }), "Teams shuffled into groups"));
-  const nextName = () => "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("").find((c) => !groups.includes(c)) || `G${groups.length + 1}`;
   const items = [...teams].filter((t) => show === "all" || (t.group || "none") === show)
     .sort((a, b) => (a.group || "~").localeCompare(b.group || "~") || a.name.localeCompare(b.name))
     .map((t) => ({ ...t, note: groupLabel(t.group) }));
@@ -38,11 +38,12 @@ export default function GroupAssigner({ tournament, teams, onChange, readOnly })
 
   return (
     <div>
-      <div className="flex gap-2 overflow-x-auto mb-3">
+      <div className="flex flex-wrap gap-2 mb-3">
         {[["all", `All ${teams.length}`], ...groups.map((g) => [g, `${groupLabel(g)} · ${teams.filter((t) => t.group === g).length}`]), ...(unassigned ? [["none", `No group · ${unassigned}`]] : [])].map(([key, label]) => (
           <button key={key} type="button" aria-pressed={show === key} onClick={() => setShow(key)}
             className={`shrink-0 px-4 min-h-[44px] rounded-xl font-bold text-sm ${show === key ? "bg-brand-navy text-white" : "bg-white shadow-soft text-gray-700"}`}>{label}</button>
         ))}
+        {!readOnly && <AddGroup tournamentId={tournament.id} groups={groups} onAdded={(_, data) => onChange(data)} />}
       </div>
       {readOnly ? (
         <ul className="bg-white rounded-2xl shadow-soft divide-y divide-brand-line">{items.map((t) => <li key={t.id} className="p-3 font-bold text-brand-ink">{t.name} <span className="font-semibold text-brand-muted">· {t.note}</span></li>)}</ul>
@@ -55,6 +56,7 @@ export default function GroupAssigner({ tournament, teams, onChange, readOnly })
               <div className="flex flex-wrap gap-2">
                 {groups.map((g) => <button key={g} type="button" disabled={busy} onClick={() => assign(g)} className="btn-primary min-h-[48px] px-4">{groupLabel(g)}</button>)}
                 <button type="button" disabled={busy} onClick={() => assign(null)} className="btn-secondary min-h-[48px] px-4">No group</button>
+                <AddGroup tournamentId={tournament.id} groups={groups} onAdded={(_, data) => onChange(data)} />
               </div>
             </div>
           )}
@@ -88,7 +90,6 @@ export default function GroupAssigner({ tournament, teams, onChange, readOnly })
                 </li>
               ))}
             </ul>
-            <button type="button" className="btn-secondary w-full min-h-[48px] mt-2 flex items-center justify-center gap-2" disabled={busy} onClick={() => run(() => api.put(`${base}/details`, { groups: [...groups, nextName()] }), "Group added")}><Plus size={18} /> Add Group {nextName()}</button>
           </div>
         </>
       )}
