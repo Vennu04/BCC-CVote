@@ -200,8 +200,9 @@ def stats(user):
     return u.get("matches_present"), u.get("total_matches"), u.get("attendance_percentage")
 
 
-def save_att(client, h, window, present, absent=()):
-    return client.put("/api/admin/attendance/match", headers=h, json={"window_id": window, "present": ids(present), "absent": ids(absent)})
+def save_att(client, h, window, present, absent=(), removed=()):
+    return client.put("/api/admin/attendance/match", headers=h, json={
+        "window_id": window, "present": ids(present), "absent": ids(absent), "removed": ids(removed)})
 
 
 def test_bulk_attendance_saves_once_and_can_be_corrected(client, admin_headers, people, make_slot_and_window):
@@ -210,26 +211,39 @@ def test_bulk_attendance_saves_once_and_can_be_corrected(client, admin_headers, 
     mongo.db.users.update_one({"_id": men[0]["_id"]}, {"$set": {"matches_present": 3, "total_matches": 4, "attendance_percentage": 75.0}})
     mark_in(client, admin_headers, slot, men)
     r = save_att(client, admin_headers, window, men[:2], men[2:])
-    assert r.status_code == 200 and r.get_json()["added"] == 2
-    assert stats(men[0]) == (4, 5, 80.0) and stats(men[1]) == (1, 1, 100.0) and stats(men[2]) == (None, None, None)
-    assert save_att(client, admin_headers, window, men[:2], men[2:]).get_json()["added"] == 0  # saved twice, counted once
+    assert r.status_code == 200 and r.get_json()["changed"] == 3
+    assert stats(men[0]) == (4, 5, 80.0) and stats(men[1]) == (1, 1, 100.0)
+    assert stats(men[2]) == (0, 1, 0.0)  # an absence counts as a match missed
+    assert save_att(client, admin_headers, window, men[:2], men[2:]).get_json()["changed"] == 0  # saved twice, counted once
     assert stats(men[0]) == (4, 5, 80.0)
-    # reopening shows what was saved; unticking takes it back
+    # reopening shows what was saved; switching someone moves only the difference
     view = client.get("/api/admin/attendance/match", headers=admin_headers, query_string={"window_id": window}).get_json()
     assert view["saved"] and [p["present"] for p in view["people"]] == [True, True, False]
     save_att(client, admin_headers, window, men[1:], men[:1])
-    assert stats(men[0]) == (3, 4, 75.0) and stats(men[2]) == (1, 1, 100.0)
-    # and it can't be counted again by the older "credit from votes"
+    assert stats(men[0]) == (3, 5, 60.0) and stats(men[2]) == (1, 1, 100.0)
+    # and nobody is counted again by the older "credit from votes"
     again = client.post("/api/admin/attendance/suggest/apply", headers=admin_headers, json={"slot_id": slot}).get_json()
-    assert again["credited_count"] == 1  # only the one who wasn't present
+    assert again["credited_count"] == 0
 
 
-def test_taking_back_the_only_match_leaves_no_percentage(client, admin_headers, people, make_slot_and_window):
+def test_removing_someone_puts_their_numbers_back(client, admin_headers, people, make_slot_and_window):
     _, window = make_slot_and_window()
+    men = people([(P, 2)])
+    save_att(client, admin_headers, window, men[:1], men[1:])
+    save_att(client, admin_headers, window, [], [], men)
+    assert stats(men[0]) == stats(men[1]) == (0, 0, None)
+    assert mongo.db.attendance_credits.count_documents({}) == 0
+
+
+def test_credits_from_before_absences_count_as_present(client, admin_headers, people, make_slot_and_window):
+    slot, window = make_slot_and_window()
     men = people([(P, 1)])
-    save_att(client, admin_headers, window, men)
+    mark_in(client, admin_headers, slot, men)
+    client.post("/api/admin/attendance/suggest/apply", headers=admin_headers, json={"slot_id": slot})
+    assert stats(men[0]) == (1, 1, 100.0)
+    assert save_att(client, admin_headers, window, men).get_json()["changed"] == 0
     save_att(client, admin_headers, window, [], men)
-    assert stats(men[0]) == (0, 0, None)
+    assert stats(men[0]) == (0, 1, 0.0)
 
 
 def test_attendance_lists_each_captains_team_after_the_auction(client, admin_headers, make_auction_setup):

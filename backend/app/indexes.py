@@ -38,6 +38,11 @@ INDEX_SPECS = [
     ("schedule_proposals", [("fixture_id", 1), ("status", 1)], {}),
     ("schedule_proposals", [("status", 1), ("captain_ids", 1)], {}),
     ("tournaments", "seed", {"unique": True, "sparse": True}),
+    # Only one tournament can be ongoing, whatever two admins tap at once.
+    ("tournaments", "status", {"name": "one_ongoing", "unique": True, "partialFilterExpression": {"status": "active"}}),
+    ("teams", "key", {"unique": True}),
+    ("tournament_teams", [("tournament_id", 1), ("team_id", 1)],
+     {"unique": True, "partialFilterExpression": {"team_id": {"$exists": True}}}),
 ]
 
 

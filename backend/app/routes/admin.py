@@ -80,6 +80,16 @@ VOTER_FILTER = {"$or": [{"role": {"$in": ["captain", "player"]}}, {"is_player": 
 ADMIN_VOTER_FILTER = {"role": "admin", "is_player": True}
 
 
+def _refuse_if_admin_account(target):
+    """Only a full admin may change another admin's login, role or access —
+    otherwise an organizer could set an admin's password and sign in as them."""
+    me = get_current_user()
+    i_am_full = bool(me) and (me.get("role") == "admin" or me.get("is_admin") is True)
+    if target and not i_am_full and (target.get("role") == "admin" or target.get("is_admin") is True):
+        return jsonify({"error": "Only a full admin can change an admin's account"}), 403
+    return None
+
+
 def _reset_password(user_id, role):
     """Shared by the captain/player reset-password routes below. Generates a
     fresh temp password (never needs the old one), forces a change on next
@@ -90,6 +100,9 @@ def _reset_password(user_id, role):
     target = mongo.db.users.find_one({"_id": ObjectId(user_id), "role": role})
     if not target:
         return jsonify({"error": f"{role.title()} not found"}), 404
+    refused = _refuse_if_admin_account(target)
+    if refused:
+        return refused
 
     temp_password = generate_temp_password()
     mongo.db.users.update_one(
@@ -615,8 +628,11 @@ def update_captain(captain_id):
         # an admin-set password must kick out whatever session this captain
         # was already using just as thoroughly as changing it themselves would.
         mongo_update["$inc"] = {"token_version": 1}
-    before = mongo.db.users.find_one({"_id": ObjectId(captain_id)})
-    result = mongo.db.users.update_one({"_id": ObjectId(captain_id)}, mongo_update)
+    before = mongo.db.users.find_one({"_id": ObjectId(captain_id), "role": "captain"})
+    refused = _refuse_if_admin_account(before)
+    if refused:
+        return refused
+    result = mongo.db.users.update_one({"_id": ObjectId(captain_id), "role": "captain"}, mongo_update)
     if result.matched_count == 0:
         return jsonify({"error": "Captain not found"}), 404
 
@@ -1136,6 +1152,9 @@ def update_player(player_id):
     if password_changed:
         mongo_update["$inc"] = {"token_version": 1}
     before = mongo.db.users.find_one({"_id": ObjectId(player_id)})
+    refused = _refuse_if_admin_account(before)
+    if refused:
+        return refused
     result = mongo.db.users.update_one(
         {"_id": ObjectId(player_id), "$or": [{"role": "player"}, ADMIN_VOTER_FILTER]},
         mongo_update,

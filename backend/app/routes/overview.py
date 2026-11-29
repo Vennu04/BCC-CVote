@@ -122,7 +122,7 @@ def admin_overview():
             else:
                 uncategorised += 1
         odd = [g for g in AUCTION_GROUPS if by_group[g] % 2]
-        credited = mongo.db.attendance_credits.count_documents({"slot_id": sid, "window_id": wid}) if wid else 0
+        credited = mongo.db.attendance_credits.count_documents({"slot_id": sid, "window_id": wid, "present": {"$ne": False}}) if wid else 0
         attendance_saved = bool((window or {}).get("attendance_saved_at"))
         auction = mongo.db.auctions.find_one({"window_id": wid}, sort=[("created_at", -1)]) if wid else None
         auction_status = auction.get("status") if auction else None

@@ -330,7 +330,9 @@ def attendance_matches():
 def _attendance_view(slot, window):
     sid, wid = window["slot_id"], str(window["_id"])
     voters = _voters()
-    credited = {c["user_id"] for c in mongo.db.attendance_credits.find({"slot_id": sid, "window_id": wid})}
+    # One record per person per match; a record without `present` is from before
+    # absences were counted, when only people who came were recorded.
+    record = {c["user_id"]: c.get("present", True) for c in mongo.db.attendance_credits.find({"slot_id": sid, "window_id": wid})}
     auction = mongo.db.auctions.find_one({"window_id": wid, "is_test": {"$ne": True}}, sort=[("created_at", -1)])
     team_of, captain_ids, teams = {}, set(), []
     if auction:
@@ -348,12 +350,13 @@ def _attendance_view(slot, window):
         roster = {u for u, a in _answers(sid, window).items() if a == "available"}
     # Match captains aren't part of attendance, so "Select all" must not tick
     # them; an admin can still add one by name.
-    roster = (roster - captain_ids) | credited
+    listed = roster - captain_ids
+    roster = listed | set(record)
     return {
         "window_id": wid, "label": _match_label(slot), "date": _match_date(slot, window),
         "saved": bool(window.get("attendance_saved_at")), "teams": teams,
         "people": [{"id": uid, "name": u["name"], "team_code": u["team_code"], "team": team_of.get(uid),
-                    "is_captain": uid in captain_ids, "present": uid in credited}
+                    "is_captain": uid in captain_ids, "present": record.get(uid, False), "added": uid not in listed}
                    for uid, u in voters.items() if uid in roster],
         "others": [{"id": uid, "name": u["name"], "team_code": u["team_code"]}
                    for uid, u in voters.items() if uid not in roster],
@@ -367,54 +370,63 @@ def get_match_attendance():
     return jsonify(_attendance_view(slot, window))
 
 
-def _bump(user_id, by):
-    """±1 on present and total together, in one atomic step, % recomputed."""
-    def plus(field):
+def _bump(user_id, present, total):
+    """Change someone's present/total counts in one atomic step, % recomputed."""
+    def plus(field, by):
         return {"$max": [0, {"$add": [{"$ifNull": [f"${field}", 0]}, by]}]}
     mongo.db.users.update_one({"_id": ObjectId(user_id)}, [
-        {"$set": {"matches_present": plus("matches_present"), "total_matches": plus("total_matches")}},
+        {"$set": {"matches_present": plus("matches_present", present), "total_matches": plus("total_matches", total)}},
         {"$set": {"attendance_percentage": {"$cond": [
             {"$gt": ["$total_matches", 0]},
             {"$round": [{"$multiply": [{"$divide": ["$matches_present", "$total_matches"]}, 100]}, 2]}, None]}}},
     ])
 
 
+def _record(key, present, admin, now):
+    """Set one person's record for one match, moving their totals by exactly
+    the difference. present: True / False / None (no record). Returns True if
+    anything changed. find_one_and_* returns the previous record, so the same
+    save arriving twice, or from two admins, is never counted twice."""
+    if present is None:
+        old = mongo.db.attendance_credits.find_one_and_delete(key)
+    else:
+        change = {"$set": {"present": present, "credited_by": str(admin["_id"]), "credited_at": now}, "$setOnInsert": key}
+        try:
+            old = mongo.db.attendance_credits.find_one_and_update(key, change, upsert=True)
+        except DuplicateKeyError:
+            old = mongo.db.attendance_credits.find_one_and_update(key, change)
+    was = None if old is None else old.get("present", True)
+    if was == present:
+        return False
+    _bump(key["user_id"], (present is True) - (was is True), (present is not None) - (was is not None))
+    return True
+
+
 @match_day_bp.route("/admin/attendance/match", methods=["PUT"])
 @admin_required
 def save_match_attendance():
-    """Body: {"window_id", "present": [ids], "absent": [ids]} — everyone shown
-    on screen, one way or the other. Saving again corrects the numbers rather
-    than counting anyone twice; people not listed are left alone."""
+    """Body: {"window_id", "present": [ids], "absent": [ids], "removed": [ids]}.
+    Present counts +1 present and +1 match; absent counts +1 match only, so it
+    lowers their %; removed takes them off this match altogether. Saving again
+    corrects the numbers; people not listed are left alone."""
     data = _body()
     slot, window = _window_by_id(data.get("window_id"))
     if window.get("is_cancelled"):
         raise _Refused("This match was cancelled")
-    present, absent = _id_list(data.get("present"), "present"), _id_list(data.get("absent") or [], "absent")
-    if set(present) & set(absent):
-        raise _Refused("Someone is marked both present and absent")
+    lists = {k: _id_list(data.get(k) if k == "present" else data.get(k) or [], k) for k in ("present", "absent", "removed")}
+    everyone = [u for ids in lists.values() for u in ids]
+    if len(everyone) != len(set(everyone)):
+        raise _Refused("Someone is marked two different ways")
     voters = _voters()
-    if any(uid not in voters for uid in present):
+    if any(uid not in voters for uid in lists["present"] + lists["absent"]):
         raise _Refused("One of these people isn't on the player list any more — reload and try again")
     admin, now = get_current_user(), utcnow()
     sid, wid = window["slot_id"], str(window["_id"])
-    added, removed = [], []
-    for uid in present:
-        key = {"slot_id": sid, "window_id": wid, "user_id": uid}
-        try:
-            res = mongo.db.attendance_credits.update_one(
-                key, {"$setOnInsert": {**key, "credited_by": str(admin["_id"]), "credited_at": now}}, upsert=True)
-        except DuplicateKeyError:
-            continue  # another admin saved the same person this instant
-        if res.upserted_id:
-            _bump(uid, 1)
-            added.append(uid)
-    for uid in absent:
-        if mongo.db.attendance_credits.delete_one({"slot_id": sid, "window_id": wid, "user_id": uid}).deleted_count:
-            _bump(uid, -1)
-            removed.append(uid)
+    changed = {k: [uid for uid in lists[k] if _record({"slot_id": sid, "window_id": wid, "user_id": uid}, value, admin, now)]
+               for k, value in (("present", True), ("absent", False), ("removed", None))}
     mongo.db.voting_windows.update_one({"_id": window["_id"]}, {"$set": {"attendance_saved_at": now}})
-    if added or removed:
-        log_action(admin["_id"], "attendance_save", "voting_window", wid, old_value={"removed": removed}, new_value={"added": added})
+    if any(changed.values()):
+        log_action(admin["_id"], "attendance_save", "voting_window", wid, new_value=changed)
     window["attendance_saved_at"] = now
-    return jsonify({"message": f"Attendance saved — {len(present)} present", "added": len(added), "removed": len(removed),
-                    "attendance": _attendance_view(slot, window)})
+    return jsonify({"message": f"Attendance saved — {len(lists['present'])} present, {len(lists['absent'])} absent",
+                    "changed": sum(len(v) for v in changed.values()), "attendance": _attendance_view(slot, window)})

@@ -88,6 +88,7 @@ def create_app(config_name: str = None) -> Flask:
     from .routes.settings import settings_bp
     from .routes.scheduling import scheduling_bp
     from .routes.match_day import match_day_bp
+    from .routes.tournament_setup import tournament_setup_bp
 
     app.register_blueprint(auth_bp, url_prefix="/api/auth")
     app.register_blueprint(votes_bp, url_prefix="/api")
@@ -99,6 +100,7 @@ def create_app(config_name: str = None) -> Flask:
     app.register_blueprint(settings_bp, url_prefix="/api")
     app.register_blueprint(scheduling_bp, url_prefix="/api")
     app.register_blueprint(match_day_bp, url_prefix="/api")
+    app.register_blueprint(tournament_setup_bp, url_prefix="/api")
 
     # Polls for voting windows that just opened and pushes a "cast your
     # vote" notification to every subscribed captain/player — see
