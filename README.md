@@ -33,6 +33,23 @@ Premier League 2026** tournament.
 ---
 
 
+## Tournaments (admins)
+
+**Manage › All tools › Tournaments**
+
+- **New tournament:** details → teams → groups → review. It stays a draft (players don't see it) until you start it. Only one
+  tournament is ongoing at a time; starting another asks first, and the old one becomes view-only.
+- **Teams:** add a new one (with a captain, even a brand-new person), tick past teams, or copy from another tournament — all
+  teams, only those that qualified, or the ones you tick. Captains come along. Squads aren't stored: players are auctioned per match.
+- **Groups:** tick teams and tap a group, or shuffle them evenly.
+- **Qualified:** after the group matches, tick who reached the quarter-final, then semi-final, then final (rounds can be renamed,
+  added or removed). Create each round's matches there; *Set date* opens voting, then it's the same steps up to the auction.
+- **Attendance:** tick who came; people on the match's list left unticked count as absent, which lowers their %.
+
+Try it locally with sample data: `MONGODB_URI=mongodb://localhost:27017/bcc_demo python scripts/seed_demo_tournaments.py`
+(refuses anything but a local `_demo` database). `scripts/migrate_tournaments.py` links existing teams to the master list
+(adds only; also happens by itself the first time it's needed).
+
 ## Running a match without help (admins)
 
 Everything is under **Manage › This week**, one step at a time:

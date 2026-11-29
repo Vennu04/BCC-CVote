@@ -30,7 +30,7 @@ export default function AttendanceTaker({ windowId, onSaved }) {
   }, [windowId, show]);
 
   const everyone = useMemo(() => (data ? [...data.people, ...guests] : [])
-    .map((p) => ({ ...p, note: p.is_captain ? "Captain" : p.guest ? "Added" : null })), [data, guests]);
+    .map((p) => ({ ...p, note: p.is_captain ? "Captain" : p.guest || p.added ? "Added" : null })), [data, guests]);
   const items = team === "all" ? everyone : everyone.filter((p) => p.team === team || p.guest);
   const dirty = selected.size !== original.size || [...selected].some((id) => !original.has(id));
   useEffect(() => {
@@ -51,7 +51,12 @@ export default function AttendanceTaker({ windowId, onSaved }) {
     try {
       const ids = everyone.map((p) => p.id);
       const res = await api.put("/admin/attendance/match", {
-        window_id: windowId, present: ids.filter((i) => selected.has(i)), absent: ids.filter((i) => !selected.has(i)),
+        window_id: windowId,
+        present: ids.filter((i) => selected.has(i)),
+        // Someone added by hand and then unticked was simply never here; only
+        // people on the match's own list count as absent.
+        absent: everyone.filter((p) => !selected.has(p.id) && !p.guest && !p.added).map((p) => p.id),
+        removed: everyone.filter((p) => !selected.has(p.id) && p.added).map((p) => p.id),
       });
       toast.success(res.data.message);
       show(res.data.attendance);
@@ -89,7 +94,7 @@ export default function AttendanceTaker({ windowId, onSaved }) {
       <div className="sticky bottom-20 lg:bottom-4 z-10">
         <button type="button" onClick={save} disabled={saving || (!dirty && data.saved)}
           className="w-full min-h-[56px] rounded-2xl bg-brand-gold text-brand-navy font-extrabold text-lg flex items-center justify-center gap-2 shadow-soft-lg disabled:bg-[#e6e9ee] disabled:text-brand-muted">
-          <Check size={20} /> {saving ? "Saving…" : !dirty && data.saved ? "Saved ✓" : `Save attendance · ${selected.size} present`}
+          <Check size={20} /> {saving ? "Saving…" : !dirty && data.saved ? "Saved ✓" : `Save · ${selected.size} present, ${everyone.filter((p) => !selected.has(p.id) && !p.guest && !p.added).length} absent`}
         </button>
       </div>
     </div>

@@ -1,3 +1,4 @@
+import { groupLabel } from "../utils/groupLabel";
 import { useState, useEffect } from "react";
 import api from "../utils/api";
 import { TeamsVs } from "../components/TeamCrest";
@@ -101,7 +102,7 @@ export function WhosInView() {
                 <div key={slot.id} className="bg-white rounded-2xl shadow-soft p-4">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs text-brand-muted">
-                      {slot.group ? `Group ${slot.group} · ` : ""}{slot.day}{slot.resolved_match_date ? ` · ${formatDateDisplay(slot.resolved_match_date)}` : ""} · {slot.match_time || slot.time_of_day}
+                      {slot.group ? `${groupLabel(slot.group)} · ` : ""}{slot.day}{slot.resolved_match_date ? ` · ${formatDateDisplay(slot.resolved_match_date)}` : ""} · {slot.match_time || slot.time_of_day}
                     </span>
                     <span className="text-[11px] font-bold bg-gray-100 text-brand-muted rounded-full px-2.5 py-0.5 shrink-0">
                       {total_voted}/{total_captains} voted

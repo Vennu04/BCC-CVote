@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 import pytz
 
 from .. import mongo
-from ..utils.auth import admin_required, admin_only_required
+from ..utils.auth import admin_required, admin_only_required, get_current_user, is_staff
 from ..utils.audit import log_action
 from ..utils.time_utils import IST, utcnow, utc_to_ist, format_ist
 from ..services.tournaments import COMPLETED, DRAFT, ONGOING, TournamentError, check_vice, link_master_teams, master_team, require_editable, stages_of
@@ -592,7 +592,9 @@ def delete_fixture(fixture_id):
 @jwt_required()
 def list_tournaments():
     current = current_tournament()
-    all_t = list(mongo.db.tournaments.find().sort("created_at", -1))
+    # Drafts are an admin's work in progress; players don't see them.
+    seen = {} if is_staff(get_current_user()) else {"status": {"$ne": DRAFT}}
+    all_t = list(mongo.db.tournaments.find(seen).sort("created_at", -1))
     return jsonify({"current_id": str(current["_id"]), "tournaments": [_tournament_to_dict(t) for t in all_t]})
 
 

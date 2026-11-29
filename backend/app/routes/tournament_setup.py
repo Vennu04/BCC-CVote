@@ -17,7 +17,7 @@ from ..services.tournaments import (
     insert_teams, link_master_teams, master_team, require_editable, stages_of,
 )
 from ..utils.audit import log_action
-from ..utils.auth import admin_only_required, admin_required
+from ..utils.auth import admin_only_required, admin_required, get_current_user, is_staff
 from ..utils.time_utils import utcnow
 from .tournament import _captain_names, _clean_groups, _sync_team_everywhere, _team_to_dict, _tournament_to_dict
 
@@ -117,7 +117,10 @@ def create_draft():
 @tournament_setup_bp.route("/tournaments/<tid>", methods=["GET"])
 @jwt_required()
 def get_tournament(tid):
-    return jsonify(_full(_tournament(tid, editable=False)))
+    t = _tournament(tid, editable=False)
+    if t["status"] == DRAFT and not is_staff(get_current_user()):
+        raise TournamentError("Tournament not found", 404)
+    return jsonify(_full(t))
 
 
 @tournament_setup_bp.route("/admin/tournaments/<tid>/details", methods=["PUT"])

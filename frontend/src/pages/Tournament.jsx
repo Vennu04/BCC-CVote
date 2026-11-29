@@ -1,3 +1,4 @@
+import { groupLabel } from "../utils/groupLabel";
 import { useState, useEffect } from "react";
 import api from "../utils/api";
 import { LoadingState } from "../components/LoadingState";
@@ -67,13 +68,13 @@ export function TournamentView({ view }) {
     <>
     {picker}
     <div className="flex gap-2 mb-4 overflow-x-auto scroll-touch -mx-1 px-1">
-      {(view === "groups" ? GROUPS : ["all", ...GROUPS]).map((g) => {
+      {(view === "groups" ? GROUPS : ["all", ...GROUPS, ...new Set(fixtures.map((f) => f.group).filter((g) => g && !GROUPS.includes(g)))]).map((g) => {
         const on = view === "groups" ? g === (group === "all" ? GROUPS[0] : group) : g === group;
         return (
           <button key={g} type="button" onClick={() => setGroup(g)} aria-pressed={on}
             className={`shrink-0 px-4 min-h-[40px] rounded-full text-sm font-bold transition-colors duration-150 ${
               on ? "bg-brand-navy text-white" : "bg-white text-brand-muted shadow-soft"}`}>
-            {g === "all" ? "All groups" : `Group ${g}`}
+            {g === "all" ? "All groups" : groupLabel(g)}
           </button>
         );
       })}
@@ -153,7 +154,7 @@ function FixtureCard({ f }) {
     <div className="bg-white rounded-2xl shadow-soft p-4">
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs text-brand-muted">
-          Group {f.group} · Match {f.match_number}
+          {groupLabel(f.group)} · Match {f.match_number}
           {f.date ? ` · ${formatDateDisplay(f.date)}${f.time ? ` · ${f.time}` : ""}` : ""}
         </span>
         <span className={`text-[11px] font-bold rounded-full px-2.5 py-0.5 ${chip.cls}`}>{chip.label}</span>

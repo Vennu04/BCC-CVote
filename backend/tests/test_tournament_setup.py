@@ -7,7 +7,17 @@ from bson import ObjectId
 from pymongo.errors import DuplicateKeyError
 
 from app import mongo
+from app.indexes import ensure_indexes
 from app.utils.time_utils import now_ist
+
+
+@pytest.fixture(autouse=True)
+def real_indexes(app):
+    """These features rely on unique indexes, so test with them as in prod."""
+    ensure_indexes(mongo.db)
+    yield
+    for name in mongo.db.list_collection_names():
+        mongo.db[name].drop_indexes()  # other tests insert partial documents
 
 
 @pytest.fixture()
@@ -95,6 +105,8 @@ def test_only_drafts_can_be_deleted_and_players_cannot_manage(call, draft, auth_
     for m, p, b in (("post", "/admin/tournaments/draft", {"name": "X"}), ("delete", f"/admin/tournaments/{tid}", None),
                     ("post", f"/admin/tournaments/{tid}/teams", {"name": "X"}), ("get", "/admin/teams", None)):
         call(m, p, b, 403, headers=player)
+    call("get", f"/tournaments/{tid}", None, 404, headers=player)
+    assert tid not in [t["id"] for t in call("get", "/tournaments", headers=player)["tournaments"]]
     call("delete", f"/admin/tournaments/{tid}", None, 200)
     assert mongo.db.tournament_teams.count_documents({}) == 0
 

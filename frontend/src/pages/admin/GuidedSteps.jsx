@@ -7,6 +7,7 @@ import { LoadingState } from "../../components/LoadingState";
 import { TeamsVs } from "../../components/TeamCrest";
 import { formatDateDisplay } from "../../utils/formatDate";
 import { buildWhatsAppSummary, buildPlayerListText, ACTIVE_AUCTION_KEY } from "../../utils/auctionShare";
+import { groupLabel, isStage } from "../../utils/groupLabel";
 import { groupName, wasShared, markShared } from "../../utils/week";
 import { Check, ChevronLeft, Copy, Calendar, Clock, MapPin, Plus, Users, MessageCircle } from "lucide-react";
 import { CATEGORY_ORDER } from "../../utils/categories";
@@ -37,7 +38,9 @@ const time12 = (hhmm) => {
 function SetupStep() {
   const navigate = useNavigate();
   const [fixtures, setFixtures] = useState(null);
-  const [group, setGroup] = useState("A");
+  const [group, setGroup] = useState("");
+  const [params] = useSearchParams();
+  const wanted = params.get("fixture");
   const [groups, setGroups] = useState(["A", "B", "C"]);
   const [teams, setTeams] = useState([]);
   const [pair, setPair] = useState({ a: "", b: "" });
@@ -49,13 +52,22 @@ function SetupStep() {
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    api.get("/tournament/fixtures").then((r) => setFixtures(r.data.fixtures || [])).catch(() => setFixtures([]));
+    api.get("/tournament/fixtures").then((r) => {
+      const list = r.data.fixtures || [];
+      setFixtures(list);
+      // Open on the round that still has matches to schedule; a link from the
+      // knockout page names its match.
+      const asked = list.find((x) => x.id === wanted);
+      const open = list.filter((x) => !x.result && !x.date);
+      setGroup((asked || open[0])?.group || "");
+      if (asked) choose(asked);
+    }).catch(() => setFixtures([]));
     api.get("/tournament/teams").then((r) => {
       setTeams(r.data.teams || []);
       const g = r.data.tournament?.groups;
-      if (g?.length) { setGroups(g); setGroup(g[0]); }
+      if (g?.length) setGroups(g);
     }).catch(() => {});
-  }, []);
+  }, [wanted]);
 
   const choose = (fx) => {
     setF(fx);
@@ -66,12 +78,12 @@ function SetupStep() {
   const addTeam = async () => {
     setAddingTeam(true);
     try {
-      const res = await api.post("/admin/tournament/teams", { name: newTeam.trim(), group });
+      const res = await api.post("/admin/tournament/teams", { name: newTeam.trim(), group: round });
       const t = res.data.team;
       setTeams((list) => [...list, t].sort((x, y) => x.name.localeCompare(y.name)));
       setPair((p) => (p.a ? { ...p, b: t.id } : { ...p, a: t.id }));
       setNewTeam("");
-      toast.success(`${t.name} added to Group ${group}`);
+      toast.success(`${t.name} added to ${groupLabel(round)}`);
     } catch (err) {
       toast.error(err.response?.data?.error || "Couldn't add the team");
     } finally {
@@ -88,7 +100,7 @@ function SetupStep() {
       if (form.opens === "later" && form.opensAt) body.voting_opens_at = form.opensAt;
       const res = f.id
         ? await api.put(`/admin/tournament/fixtures/${f.id}`, body)
-        : await api.post("/admin/tournament/fixtures", { ...body, group, team1_id: f.team1_id, team2_id: f.team2_id });
+        : await api.post("/admin/tournament/fixtures", { ...body, group: round, team1_id: f.team1_id, team2_id: f.team2_id });
       toast.success(form.opens === "later" ? "Match saved — voting opens at the time you picked" : "Match saved — voting is open");
       const slot = res.data?.match_slot_id || res.data?.fixture?.match_slot_id;
       navigate(slot ? `/manage?slot=${slot}` : "/manage");
@@ -100,7 +112,9 @@ function SetupStep() {
   };
 
   if (!fixtures) return <Shell stepKey="setup"><LoadingState /></Shell>;
-  const list = fixtures.filter((x) => x.group === group && !x.result)
+  const rounds = [...groups, ...new Set(fixtures.map((x) => x.group).filter((g) => g && !groups.includes(g)))];
+  const round = rounds.includes(group) ? group : rounds[0];
+  const list = fixtures.filter((x) => x.group === round && !x.result)
     .sort((a, b) => (!!a.date - !!b.date) || a.match_number - b.match_number);
 
   return (
@@ -109,37 +123,39 @@ function SetupStep() {
         <>
           <Question hint="Pick the fixture you want to schedule (or move).">Which match?</Question>
           <div className="flex gap-2 mb-3 overflow-x-auto">
-            {groups.map((g) => (
-              <button key={g} type="button" onClick={() => setGroup(g)} aria-pressed={group === g}
-                className={`flex-1 min-w-[5rem] min-h-[48px] rounded-2xl font-black ${group === g ? "bg-brand-navy text-white" : "bg-white text-gray-700 shadow-soft"}`}>Group {g}</button>
+            {rounds.map((g) => (
+              <button key={g} type="button" onClick={() => setGroup(g)} aria-pressed={round === g}
+                className={`flex-1 min-w-[5rem] min-h-[48px] rounded-2xl font-black ${round === g ? "bg-brand-navy text-white" : "bg-white text-gray-700 shadow-soft"}`}>{groupLabel(g)}</button>
             ))}
           </div>
           <BigLink to="/schedule" kind="white">Or let the two captains agree a date</BigLink>
           <div className="h-3" />
-          {list.length === 0 && <p className="text-brand-muted">No open fixtures in Group {group}.</p>}
+          {list.length === 0 && <p className="text-brand-muted">No open fixtures in {groupLabel(round)}.</p>}
           {list.map((fx) => (
             <Pick key={fx.id} onClick={() => choose(fx)}
               note={fx.date ? `Now ${formatDateDisplay(fx.date)}${fx.time ? ` · ${time12(fx.time)}` : ""} — tap to move it` : "Not scheduled yet"}>
               {fx.team1_name} vs {fx.team2_name}
             </Pick>
           ))}
-          <Big kind="white" onClick={() => setPage(6)}><Plus size={20} /> A match that isn't listed</Big>
+          {isStage(round)
+            ? <BigLink to="/manage/tournaments" kind="white">Add {round} matches in Tournaments</BigLink>
+            : <Big kind="white" onClick={() => setPage(6)}><Plus size={20} /> A match that isn't listed</Big>}
         </>
       )}
       {page === 6 && (
         <>
-          <Question hint={`Pick any two teams. It's saved under Group ${group}.`}>Who is playing?</Question>
+          <Question hint={`Pick any two teams. It's saved under ${groupLabel(round)}.`}>Who is playing?</Question>
           {[["a", "First team"], ["b", "Second team"]].map(([key, label]) => (
             <label key={key} className="block mb-3">
               <span className="block text-sm font-bold text-gray-700 mb-1">{label}</span>
               <select className="input-field min-h-[52px]" value={pair[key]} onChange={(e) => setPair({ ...pair, [key]: e.target.value })}>
                 <option value="">Choose a team…</option>
-                {teams.filter((t) => t.id !== pair[key === "a" ? "b" : "a"]).map((t) => <option key={t.id} value={t.id}>{t.name} · Group {t.group}</option>)}
+                {teams.filter((t) => t.id !== pair[key === "a" ? "b" : "a"]).map((t) => <option key={t.id} value={t.id}>{t.name} · {groupLabel(t.group)}</option>)}
               </select>
             </label>
           ))}
           <Card>
-            <label className="block text-sm font-bold text-gray-700 mb-1" htmlFor="setup-newteam">+ Create a new team (Group {group})</label>
+            <label className="block text-sm font-bold text-gray-700 mb-1" htmlFor="setup-newteam">+ Create a new team ({groupLabel(round)})</label>
             <div className="flex gap-2">
               <input id="setup-newteam" className="input-field flex-1" placeholder="Team name" value={newTeam} onChange={(e) => setNewTeam(e.target.value)} />
               <button type="button" className="btn-secondary min-h-[48px] px-4" disabled={!newTeam.trim() || addingTeam} onClick={addTeam}>{addingTeam ? "Adding…" : "Add"}</button>

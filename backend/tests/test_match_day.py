@@ -5,10 +5,20 @@ from datetime import timedelta
 import pytest
 
 from app import mongo
+from app.indexes import ensure_indexes
 from app.services.auction_plan import GROUPS, suggest_balance
 from app.utils.time_utils import utcnow
 
 EPA, EPB, P, PB, C = GROUPS
+
+
+@pytest.fixture(autouse=True)
+def real_indexes(app):
+    """These features rely on unique indexes, so test with them as in prod."""
+    ensure_indexes(mongo.db)
+    yield
+    for name in mongo.db.list_collection_names():
+        mongo.db[name].drop_indexes()  # other tests insert partial documents
 
 
 @pytest.fixture()
