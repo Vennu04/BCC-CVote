@@ -15,6 +15,7 @@ import PlayingStep from "./steps/PlayingStep";
 import PoolStep from "./steps/PoolStep";
 import AttendanceTaker from "../../components/AttendanceTaker";
 import CaptainPicker from "../../components/CaptainPicker";
+import AddGroup from "../../components/tournament/AddGroup";
 
 // One guided screen per "This week" step: a single big question, plain
 // numbers, one green button, and a safe way back.
@@ -43,6 +44,7 @@ function SetupStep() {
   const wanted = params.get("fixture");
   const [groups, setGroups] = useState(["A", "B", "C"]);
   const [teams, setTeams] = useState([]);
+  const [tour, setTour] = useState(null);
   const [pair, setPair] = useState({ a: "", b: "" });
   const [newTeam, setNewTeam] = useState("");
   const [addingTeam, setAddingTeam] = useState(false);
@@ -64,6 +66,7 @@ function SetupStep() {
     }).catch(() => setFixtures([]));
     api.get("/tournament/teams").then((r) => {
       setTeams(r.data.teams || []);
+      setTour(r.data.tournament || null);
       const g = r.data.tournament?.groups;
       if (g?.length) setGroups(g);
     }).catch(() => {});
@@ -122,11 +125,12 @@ function SetupStep() {
       {page === 0 && (
         <>
           <Question hint="Pick the fixture you want to schedule (or move).">Which match?</Question>
-          <div className="flex gap-2 mb-3 overflow-x-auto">
+          <div className="flex flex-wrap gap-2 mb-3">
             {rounds.map((g) => (
               <button key={g} type="button" onClick={() => setGroup(g)} aria-pressed={round === g}
                 className={`flex-1 min-w-[5rem] min-h-[48px] rounded-2xl font-black ${round === g ? "bg-brand-navy text-white" : "bg-white text-gray-700 shadow-soft"}`}>{groupLabel(g)}</button>
             ))}
+            {tour && tour.status !== "finished" && <AddGroup tournamentId={tour.id} groups={groups} onAdded={(g, data) => { setGroups(data.tournament.groups); setGroup(g); }} />}
           </div>
           <BigLink to="/schedule" kind="white">Or let the two captains agree a date</BigLink>
           <div className="h-3" />

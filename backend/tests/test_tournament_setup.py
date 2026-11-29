@@ -322,3 +322,19 @@ def test_organizer_cannot_take_over_an_admin_account(call, client, make_user, au
     # a full admin still can, and an organizer still manages ordinary people
     call("put", f"/admin/captains/{boss['_id']}", {"name": "Boss"}, 200)
     call("put", f"/admin/captains/{make_user('captain', 'ORD', 'pw')['_id']}", {"name": "Ordinary"}, 200, headers=org)
+
+
+def test_add_more_groups_to_a_tournament_that_already_has_matches(call, knockout):
+    tid, ids = knockout
+    a = [t for t in teams_of(call, tid) if t["group"] == "A"]
+    call("post", "/admin/tournament/fixtures", {"group": "A", "team1_id": a[0]["id"], "team2_id": a[1]["id"]}, 201)
+    add = lambda name, expect: call("post", f"/admin/tournaments/{tid}/groups", {"name": name}, expect)
+    assert add("c", 201)["tournament"]["groups"] == ["A", "B", "C"]
+    assert add("North", 201)["group"] == "NORTH"
+    for bad in ("C", "", "   ", "way too long a name", "A/B", None):
+        add(bad, 400)
+    call("post", f"/admin/tournaments/{tid}/groups/assign", {"assignments": {a[2]["id"]: "C"}}, 200)
+    call("post", f"/admin/tournaments/{tid}/groups/assign", {"assignments": {a[0]["id"]: "C"}}, 400)  # has a match in A
+    call("post", "/admin/tournament/teams", {"name": "Newcomers", "group": "NORTH"}, 201)
+    call("put", f"/admin/tournaments/{tid}/status", {"status": "completed"}, 200)
+    add("Z", 409)

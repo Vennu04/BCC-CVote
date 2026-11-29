@@ -8,6 +8,7 @@ import { LoadingState } from "../../components/LoadingState";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import { useConfirm } from "../../hooks/useConfirm";
 import { Link } from "react-router-dom";
+import AddGroup from "../../components/tournament/AddGroup";
 import { STATUS_STYLES } from "../../utils/windowStatus";
 import { Trophy, Users, Calendar, Plus, Trash2, Save, Clock, Vote, Gavel } from "lucide-react";
 
@@ -261,7 +262,7 @@ export default function AdminTournament() {
           )}
         </div>
 
-        <div className="flex gap-2 mb-6 overflow-x-auto">
+        <div className="flex flex-wrap gap-2 mb-6">
           {GROUPS.map((g) => (
             <button
               key={g}
@@ -274,6 +275,9 @@ export default function AdminTournament() {
               {groupLabel(g)} ({teams.filter((t) => t.group === g).length})
             </button>
           ))}
+          {tournament && tournament.status !== "finished" && (
+            <AddGroup tournamentId={tournament.id} groups={GROUPS} onAdded={(g, data) => { setTournament((t) => ({ ...t, groups: data.tournament.groups })); setActiveGroup(g); }} />
+          )}
         </div>
 
         {/* Teams */}

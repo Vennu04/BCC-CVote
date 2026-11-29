@@ -329,6 +329,25 @@ def _refuse_group_in_use(t, group):
         raise TournamentError(f"Group {group} still has matches")
 
 
+@tournament_setup_bp.route("/admin/tournaments/<tid>/groups", methods=["POST"])
+@admin_required
+def add_group(tid):
+    """Body: {"name"} — adds one group. $addToSet, so two admins adding at the
+    same moment both keep theirs."""
+    t = _tournament(tid)
+    try:
+        name = _clean_groups([_body().get("name") or ""])[0]
+    except ValueError as e:
+        raise TournamentError(str(e))
+    if name in (t.get("groups") or []):
+        raise TournamentError(f"There is already a Group {name}")
+    if len(t.get("groups") or []) >= 26:
+        raise TournamentError("26 groups is the most a tournament can have")
+    mongo.db.tournaments.update_one({"_id": t["_id"]}, {"$addToSet": {"groups": name}})
+    _log("add_group", t["_id"], {"group": name})
+    return jsonify({**_full(_tournament(tid)), "group": name}), 201
+
+
 @tournament_setup_bp.route("/admin/tournaments/<tid>/groups/assign", methods=["POST"])
 @admin_required
 def assign_groups(tid):
