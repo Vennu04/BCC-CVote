@@ -1,3 +1,4 @@
+import { groupLabel } from "../../utils/groupLabel";
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { Link } from "react-router-dom";
 import api from "../../utils/api";
@@ -219,7 +220,7 @@ function MatchProgressCard({ slot, ov, matrix, onVoteSet }) {
     <div className="bg-white rounded-2xl shadow-soft overflow-hidden">
       <div className="p-4 pb-3">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-xs text-brand-muted">{slot.group ? `Group ${slot.group} · ` : ""}{matchWhen(slot)}</span>
+          <span className="text-xs text-brand-muted">{slot.group ? `${groupLabel(slot.group)} · ` : ""}{matchWhen(slot)}</span>
           <span className={`text-[10px] font-bold rounded-full px-2.5 py-1 border border-black/5 shrink-0 ${status?.className || "bg-gray-100 text-brand-muted"}`}>
             {status?.label || slot.window?.status || "NO WINDOW"}
           </span>

@@ -7,12 +7,18 @@ from datetime import datetime, timedelta
 import pytz
 
 from .. import mongo
-from ..utils.auth import admin_required, admin_only_required
+from ..utils.auth import admin_required, admin_only_required, get_current_user, is_staff
 from ..utils.audit import log_action
 from ..utils.time_utils import IST, utcnow, utc_to_ist, format_ist
+from ..services.tournaments import COMPLETED, DRAFT, ONGOING, TournamentError, check_vice, link_master_teams, master_team, require_editable, stages_of
 from .admin import _window_info, _window_status
 
 tournament_bp = Blueprint("tournament", __name__)
+
+
+@tournament_bp.errorhandler(TournamentError)
+def _tournament_refused(e):
+    return jsonify({"error": str(e), **e.extra}), e.status
 
 DEFAULT_GROUPS = ["A", "B", "C"]
 DEFAULT_TOURNAMENT_NAME = "BCC Tournament 2026"
@@ -58,7 +64,9 @@ def current_tournament():
         for coll in (mongo.db.tournament_teams, mongo.db.tournament_fixtures):
             coll.update_many({"tournament_id": {"$exists": False}}, {"$set": {"tournament_id": tid}})
         return mongo.db.tournaments.find_one({"_id": tid})
-    return mongo.db.tournaments.find_one(sort=[("created_at", -1)])
+    # Between tournaments: show the last one played, not a draft in the making.
+    return mongo.db.tournaments.find_one({"status": {"$ne": DRAFT}}, sort=[("created_at", -1)]) \
+        or mongo.db.tournaments.find_one(sort=[("created_at", -1)])
 
 
 def _tournament_for_request():
@@ -73,7 +81,8 @@ def _tournament_for_request():
 
 def _tournament_to_dict(t):
     return {"id": str(t["_id"]), "name": t["name"], "groups": t.get("groups") or DEFAULT_GROUPS,
-            "status": t.get("status", "finished"),
+            "status": t.get("status", "finished"), "season": t.get("season"), "format": t.get("format") or "group_knockout",
+            "start_date": t.get("start_date"), "end_date": t.get("end_date"), "archived": bool(t.get("archived")),
             "team_count": mongo.db.tournament_teams.count_documents({"tournament_id": t["_id"]})}
 
 
@@ -227,13 +236,15 @@ def _sync_match_slot_and_window(fixture, team1, team2, voting_opens_at=None):
 
 
 def _captain_names(teams):
-    ids = [ObjectId(t["captain_id"]) for t in teams if ObjectId.is_valid(t.get("captain_id") or "")]
+    ids = [ObjectId(t[f]) for t in teams for f in ("captain_id", "vice_captain_id") if ObjectId.is_valid(t.get(f) or "")]
     return {str(u["_id"]): u["name"] for u in mongo.db.users.find({"_id": {"$in": ids}}, {"name": 1})} if ids else {}
 
 
 def _team_to_dict(t, captain_names=None):
     cid = t.get("captain_id")
-    return {"id": str(t["_id"]), "name": t["name"], "group": t["group"],
+    return {"id": str(t["_id"]), "name": t["name"], "group": t.get("group"),
+            "team_id": str(t["team_id"]) if t.get("team_id") else None, "vice_captain_id": t.get("vice_captain_id"),
+            "vice_captain_name": (captain_names or {}).get(t.get("vice_captain_id")),
             "captain_id": cid, "captain_name": (captain_names or {}).get(cid) if cid else None}
 
 
@@ -245,7 +256,9 @@ def _sync_team_everywhere(team):
     tid = str(team["_id"])
     mongo.db.match_slots.update_many({"team_a_id": tid}, {"$set": {"team_a_name": team["name"]}})
     mongo.db.match_slots.update_many({"team_b_id": tid}, {"$set": {"team_b_name": team["name"]}})
-    if ObjectId.is_valid(team.get("captain_id") or ""):
+    # A draft's captains keep showing their team of the current tournament.
+    tour = mongo.db.tournaments.find_one({"_id": team.get("tournament_id")}) or {}
+    if tour.get("status", ONGOING) == ONGOING and ObjectId.is_valid(team.get("captain_id") or ""):
         mongo.db.users.update_one({"_id": ObjectId(team["captain_id"])}, {"$set": {"team_name": team["name"].upper()}})
 
 
@@ -294,6 +307,7 @@ def _fixture_to_dict(f, teams_by_id, schedule=None):
     return {
         "id": str(f["_id"]),
         "group": f["group"],
+        "stage_key": f.get("stage_key"),
         "match_number": f["match_number"],
         "team1_id": str(f["team1_id"]),
         "team2_id": str(f["team2_id"]),
@@ -337,11 +351,16 @@ def create_team():
     name = (data.get("name") or "").strip()
     group = " ".join((data.get("group") or "").split()).upper()
     t = current_tournament()
+    require_editable(t)
     if not name or group not in t["groups"]:
         return jsonify({"error": f"name and a group ({', '.join(t['groups'])}) are required"}), 400
     if mongo.db.tournament_teams.find_one({"name": name, "tournament_id": t["_id"]}):
         return jsonify({"error": "A team with this name already exists in this tournament"}), 400
-    doc = {"name": name, "group": group, "tournament_id": t["_id"], "created_at": datetime.utcnow()}
+    link_master_teams()
+    team = master_team(name)
+    if mongo.db.tournament_teams.find_one({"team_id": team["_id"], "tournament_id": t["_id"]}):
+        return jsonify({"error": "A team with this name already exists in this tournament"}), 400
+    doc = {"name": name, "team_id": team["_id"], "group": group, "tournament_id": t["_id"], "created_at": datetime.utcnow()}
     doc["_id"] = mongo.db.tournament_teams.insert_one(doc).inserted_id
     return jsonify({"team": _team_to_dict(doc)}), 201
 
@@ -363,6 +382,22 @@ def update_team(team_id):
     if not existing:
         return jsonify({"error": "Team not found"}), 404
     tour = mongo.db.tournaments.find_one({"_id": existing.get("tournament_id")}) or current_tournament()
+    require_editable(tour)
+    if "name" in updates and updates["name"].casefold() != existing["name"].casefold():
+        # Renaming a team renames its master entry too, unless that name is
+        # already another team's — then this team would become a duplicate.
+        link_master_teams()
+        clash = mongo.db.teams.find_one({"key": updates["name"].casefold()})
+        if clash and clash["_id"] != existing.get("team_id"):
+            if mongo.db.tournament_teams.find_one({"tournament_id": tour["_id"], "team_id": clash["_id"], "_id": {"$ne": team_oid}}):
+                return jsonify({"error": "A team with this name already exists in this tournament"}), 400
+            updates["team_id"] = clash["_id"]
+        else:
+            master_id = (mongo.db.tournament_teams.find_one({"_id": team_oid}) or {}).get("team_id")
+            mongo.db.teams.update_one({"_id": master_id}, {"$set": {"name": updates["name"], "key": updates["name"].casefold()}})
+    if "vice_captain_id" in data:
+        check_vice(data["vice_captain_id"], data.get("captain_id", existing.get("captain_id")))
+        updates["vice_captain_id"] = data["vice_captain_id"] or None
     if "group" in data:
         group = " ".join((data["group"] or "").split()).upper()
         if group not in tour["groups"]:
@@ -398,6 +433,13 @@ def delete_team(team_id):
         return jsonify({"error": "Team not found"}), 404
     if mongo.db.tournament_fixtures.find_one({"$or": [{"team1_id": team_oid}, {"team2_id": team_oid}]}):
         return jsonify({"error": "Cannot remove a team that has fixtures — remove its fixtures first"}), 400
+    existing = mongo.db.tournament_teams.find_one({"_id": team_oid}) or {}
+    tour = mongo.db.tournaments.find_one({"_id": existing.get("tournament_id")})
+    if tour:
+        require_editable(tour)
+        for s in tour.get("stages") or []:
+            if team_id in s["team_ids"]:
+                return jsonify({"error": f"{existing['name']} is marked as reaching {s['name']} — untick it there first"}), 400
     result = mongo.db.tournament_teams.delete_one({"_id": team_oid})
     if result.deleted_count == 0:
         return jsonify({"error": "Team not found"}), 404
@@ -412,7 +454,15 @@ def create_fixture():
     team1_oid = _object_id(data.get("team1_id"))
     team2_oid = _object_id(data.get("team2_id"))
     tour = current_tournament()
-    if group not in tour["groups"] or not team1_oid or not team2_oid:
+    require_editable(tour)
+    # A knockout match belongs to a stage instead of a group; the stage's name
+    # is kept where the group name goes, so every screen shows it as it is.
+    stage = next((s for s in stages_of(tour) if s["key"] == data.get("stage_key")), None) if data.get("stage_key") else None
+    if stage:
+        group = stage["name"]
+        if any(str(x) not in stage["team_ids"] for x in (team1_oid, team2_oid)):
+            return jsonify({"error": f"Both teams must have reached {group}"}), 400
+    if (not stage and (data.get("stage_key") or group not in tour["groups"])) or not team1_oid or not team2_oid:
         return jsonify({"error": "group, team1_id, and team2_id are required"}), 400
     if team1_oid == team2_oid:
         return jsonify({"error": "A team cannot play itself"}), 400
@@ -429,6 +479,7 @@ def create_fixture():
     doc = {
         "tournament_id": tour["_id"],
         "group": group,
+        **({"stage_key": stage["key"]} if stage else {}),
         "match_number": match_number,
         "team1_id": team1_oid,
         "team2_id": team2_oid,
@@ -459,6 +510,9 @@ def update_fixture(fixture_id):
     fixture = mongo.db.tournament_fixtures.find_one({"_id": fixture_oid})
     if not fixture:
         return jsonify({"error": "Fixture not found"}), 404
+    tour = mongo.db.tournaments.find_one({"_id": fixture.get("tournament_id")})
+    if tour:
+        require_editable(tour)
     data = request.get_json() or {}
     updates = {}
     for field in ("date", "time", "end_time", "venue", "result"):
@@ -516,9 +570,21 @@ def delete_fixture(fixture_id):
     fixture_oid = _object_id(fixture_id)
     if not fixture_oid:
         return jsonify({"error": "Fixture not found"}), 404
-    result = mongo.db.tournament_fixtures.delete_one({"_id": fixture_oid})
-    if result.deleted_count == 0:
+    fixture = mongo.db.tournament_fixtures.find_one({"_id": fixture_oid})
+    if not fixture:
         return jsonify({"error": "Fixture not found"}), 404
+    tour = mongo.db.tournaments.find_one({"_id": fixture.get("tournament_id")})
+    if tour:
+        require_editable(tour)
+    mongo.db.tournament_fixtures.delete_one({"_id": fixture_oid})
+    # A match that never reached an auction goes with its fixture; otherwise
+    # players would keep voting for a match that no longer exists. Played ones
+    # stay, so their attendance and teams can still be looked up.
+    slot_id = fixture.get("match_slot_id")
+    if _object_id(slot_id) and not mongo.db.auctions.find_one({"slot_id": slot_id}) and not mongo.db.voting_windows.find_one(
+            {"slot_id": slot_id, "closes_at": {"$lt": utcnow()}}):
+        mongo.db.match_slots.update_one({"_id": _object_id(slot_id)}, {"$set": {"is_active": False}})
+        mongo.db.voting_windows.update_many({"slot_id": slot_id}, {"$set": {"is_active": False}})
     return jsonify({"success": True})
 
 
@@ -526,7 +592,9 @@ def delete_fixture(fixture_id):
 @jwt_required()
 def list_tournaments():
     current = current_tournament()
-    all_t = list(mongo.db.tournaments.find().sort("created_at", -1))
+    # Drafts are an admin's work in progress; players don't see them.
+    seen = {} if is_staff(get_current_user()) else {"status": {"$ne": DRAFT}}
+    all_t = list(mongo.db.tournaments.find(seen).sort("created_at", -1))
     return jsonify({"current_id": str(current["_id"]), "tournaments": [_tournament_to_dict(t) for t in all_t]})
 
 
@@ -546,15 +614,22 @@ def start_tournament():
         return jsonify({"error": str(e)}), 400
     old = current_tournament()
     now = datetime.utcnow()
-    new_id = mongo.db.tournaments.insert_one(
-        {"name": name, "groups": groups, "status": "active", "created_at": now}).inserted_id
-    mongo.db.tournaments.update_one({"_id": old["_id"]}, {"$set": {"status": "finished", "finished_at": now}})
+    # Finish the old one first: only one may be ongoing at any moment.
+    old_status = old.get("status")
+    if old_status == ONGOING:
+        mongo.db.tournaments.update_one({"_id": old["_id"]}, {"$set": {"status": COMPLETED, "finished_at": now}})
+    try:
+        new_id = mongo.db.tournaments.insert_one(
+            {"name": name, "groups": groups, "status": ONGOING, "created_at": now}).inserted_id
+    except DuplicateKeyError:
+        return jsonify({"error": "Another admin just started a tournament — reload and check"}), 409
+    link_master_teams()
     copied = 0
     if data.get("copy_teams"):
         for team in mongo.db.tournament_teams.find({"tournament_id": old["_id"]}):
-            group = team["group"] if team["group"] in groups else groups[0]
+            group = team["group"] if team.get("group") in groups else groups[0]
             mongo.db.tournament_teams.insert_one({
-                "name": team["name"], "group": group, "captain_id": team.get("captain_id"),
+                "name": team["name"], "team_id": team["team_id"], "group": group, "captain_id": team.get("captain_id"),
                 "tournament_id": new_id, "created_at": now,
             })
             copied += 1
@@ -571,6 +646,7 @@ def update_tournament(tournament_id):
     t = mongo.db.tournaments.find_one({"_id": _object_id(tournament_id)}) if _object_id(tournament_id) else None
     if not t:
         return jsonify({"error": "Tournament not found"}), 404
+    require_editable(t)
     data = request.get_json(silent=True) or {}
     updates = {}
     if "name" in data:

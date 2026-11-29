@@ -80,6 +80,16 @@ VOTER_FILTER = {"$or": [{"role": {"$in": ["captain", "player"]}}, {"is_player": 
 ADMIN_VOTER_FILTER = {"role": "admin", "is_player": True}
 
 
+def _refuse_if_admin_account(target):
+    """Only a full admin may change another admin's login, role or access —
+    otherwise an organizer could set an admin's password and sign in as them."""
+    me = get_current_user()
+    i_am_full = bool(me) and (me.get("role") == "admin" or me.get("is_admin") is True)
+    if target and not i_am_full and (target.get("role") == "admin" or target.get("is_admin") is True):
+        return jsonify({"error": "Only a full admin can change an admin's account"}), 403
+    return None
+
+
 def _reset_password(user_id, role):
     """Shared by the captain/player reset-password routes below. Generates a
     fresh temp password (never needs the old one), forces a change on next
@@ -90,6 +100,9 @@ def _reset_password(user_id, role):
     target = mongo.db.users.find_one({"_id": ObjectId(user_id), "role": role})
     if not target:
         return jsonify({"error": f"{role.title()} not found"}), 404
+    refused = _refuse_if_admin_account(target)
+    if refused:
+        return refused
 
     temp_password = generate_temp_password()
     mongo.db.users.update_one(
@@ -615,8 +628,11 @@ def update_captain(captain_id):
         # an admin-set password must kick out whatever session this captain
         # was already using just as thoroughly as changing it themselves would.
         mongo_update["$inc"] = {"token_version": 1}
-    before = mongo.db.users.find_one({"_id": ObjectId(captain_id)})
-    result = mongo.db.users.update_one({"_id": ObjectId(captain_id)}, mongo_update)
+    before = mongo.db.users.find_one({"_id": ObjectId(captain_id), "role": "captain"})
+    refused = _refuse_if_admin_account(before)
+    if refused:
+        return refused
+    result = mongo.db.users.update_one({"_id": ObjectId(captain_id), "role": "captain"}, mongo_update)
     if result.matched_count == 0:
         return jsonify({"error": "Captain not found"}), 404
 
@@ -1017,16 +1033,32 @@ def remove_league_match(match_id):
     return jsonify({"message": "Match removed"})
 
 
+def _free_player_code(name):
+    """A login code from the name ("Mahesh K" -> MAHES, MAHES2, ...) so an
+    admin adding someone at the ground doesn't have to invent one."""
+    base = "".join(ch for ch in name.upper() if ch.isascii() and ch.isalnum())[:5] or "PLYR"
+    code, n = base, 2
+    while mongo.db.users.find_one({"team_code": code}):
+        code, n = f"{base}{n}", n + 1
+    return code
+
+
 @admin_bp.route("/players", methods=["POST"])
 @admin_required
 def add_player():
     data = request.get_json(silent=True) or {}
-    name = (data.get("name") or "").strip()
+    name = " ".join((data.get("name") or "").split())
     team_code = (data.get("team_code") or "").strip().upper()
+    if name and not team_code and data.get("auto_code") is True:
+        team_code = _free_player_code(name)
     password = data.get("password") or team_code.lower()
 
     if not name or not team_code:
         return jsonify({"error": "name and team_code are required"}), 400
+
+    category = data.get("auction_category") or None
+    if category and category not in AUCTION_CATEGORIES:
+        return jsonify({"error": f"auction_category must be one of {sorted(AUCTION_CATEGORIES)}"}), 400
 
     if mongo.db.users.find_one({"team_code": team_code}):
         return jsonify({"error": "Player code already exists"}), 409
@@ -1037,6 +1069,7 @@ def add_player():
         "password_hash": generate_password_hash(password),
         "role": "player",
         "is_player": True,
+        **({"auction_category": category} if category else {}),
         "is_active": True,
         "must_change_password": True,
         "created_at": utcnow(),
@@ -1119,6 +1152,9 @@ def update_player(player_id):
     if password_changed:
         mongo_update["$inc"] = {"token_version": 1}
     before = mongo.db.users.find_one({"_id": ObjectId(player_id)})
+    refused = _refuse_if_admin_account(before)
+    if refused:
+        return refused
     result = mongo.db.users.update_one(
         {"_id": ObjectId(player_id), "$or": [{"role": "player"}, ADMIN_VOTER_FILTER]},
         mongo_update,

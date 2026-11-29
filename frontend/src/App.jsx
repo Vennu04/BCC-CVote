@@ -28,6 +28,9 @@ const AdminsPage = lazy(() => import("./pages/admin/Admins"));
 const SettingsPage = lazy(() => import("./pages/admin/Settings"));
 const ThisWeek = lazy(() => import("./pages/admin/ThisWeek"));
 const GuidedStep = lazy(() => import("./pages/admin/GuidedSteps"));
+const Tournaments = lazy(() => import("./pages/admin/Tournaments"));
+const NewTournament = lazy(() => import("./pages/admin/Tournaments").then((m) => ({ default: m.NewTournament })));
+const TournamentPage = lazy(() => import("./pages/admin/Tournaments").then((m) => ({ default: m.TournamentPage })));
 const AllTools = lazy(() => import("./pages/admin/AllTools"));
 const ManagePlayers = lazy(() => import("./pages/admin/ManagePlayers"));
 const Attendance = lazy(() => import("./pages/admin/Attendance"));
@@ -87,6 +90,9 @@ export default function App() {
           <Route path="/manage/tools/votes"         element={<AdminRoute><VotesInsights /></AdminRoute>} />
           <Route path="/manage/tools/admins"        element={<AdminRoute><AdminsPage /></AdminRoute>} />
           <Route path="/manage/tools/settings"      element={<AdminRoute><SettingsPage /></AdminRoute>} />
+          <Route path="/manage/tournaments"         element={<AdminRoute><Tournaments /></AdminRoute>} />
+          <Route path="/manage/tournaments/new"     element={<AdminRoute><NewTournament /></AdminRoute>} />
+          <Route path="/manage/tournaments/:id"     element={<AdminRoute><TournamentPage /></AdminRoute>} />
           <Route path="/manage/matches"             element={<Navigate to="/manage/matches/fixtures" replace />} />
           <Route path="/manage/matches/fixtures"    element={<AdminRoute><AdminTournament /></AdminRoute>} />
           <Route path="/manage/matches/windows"     element={<AdminRoute><VotingWindow /></AdminRoute>} />

@@ -1,3 +1,4 @@
+import { groupLabel } from "../utils/groupLabel";
 import { useCallback, useEffect, useState } from "react";
 import toast from "react-hot-toast";
 import api from "../utils/api";
@@ -47,7 +48,7 @@ function RequestCard({ p, admin, onChanged }) {
 
   return (
     <div className="bg-white rounded-2xl shadow-soft p-4">
-      <p className="text-xs font-bold text-brand-muted">Group {p.group} · Match {p.match_number} · suggested by {p.proposed_by}</p>
+      <p className="text-xs font-bold text-brand-muted">{groupLabel(p.group)} · Match {p.match_number} · suggested by {p.proposed_by}</p>
       <h3 className="text-lg font-black text-brand-ink">{p.label}</h3>
       <ul className="mt-2 space-y-2">
         {p.options.map((o, i) => {
@@ -120,7 +121,7 @@ function SuggestForm({ fixtures, onSent }) {
       <select className="input-field" value={fixtureId} onChange={(e) => setFixtureId(e.target.value)} aria-label="Match">
         <option value="">Choose a match…</option>
         {fixtures.map((f) => (
-          <option key={f.id} value={f.id}>Group {f.group} · {f.label}{f.date ? ` (now ${f.date})` : ""}{f.open_proposal_id ? " — request open" : ""}</option>
+          <option key={f.id} value={f.id}>{groupLabel(f.group)} · {f.label}{f.date ? ` (now ${f.date})` : ""}{f.open_proposal_id ? " — request open" : ""}</option>
         ))}
       </select>
       {chosen && !chosen.captains_ready && (

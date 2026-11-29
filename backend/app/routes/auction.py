@@ -6,6 +6,7 @@ from bson import ObjectId
 from datetime import datetime, timedelta
 
 from .. import mongo, limiter
+from ..services.auction_plan import effective_category, plan_for
 from ..services.settings import get_auction_rules
 from ..utils.auth import admin_required, get_current_user, captain_required, is_staff
 from ..utils.audit import log_action
@@ -688,6 +689,19 @@ def match_captains(slot):
     return found
 
 
+def captains_for(slot, window):
+    """Who captains this match: the two an admin chose for it, otherwise the
+    captains its teams point to (match_captains)."""
+    chosen = plan_for(window)["captains"]
+    users = {str(u["_id"]): u for u in mongo.db.users.find(
+        {"_id": {"$in": [ObjectId(c) for c in chosen]}, "role": "captain", "is_active": True}, {"name": 1, "team_name": 1})} if chosen else {}
+    if len(users) == 2:
+        sides = ("team_a_name", "team_b_name")
+        return [{"id": c, "name": users[c]["name"], "team_name": (slot or {}).get(s) or users[c].get("team_name") or ""}
+                for c, s in zip(chosen, sides)]
+    return match_captains(slot)
+
+
 # Read-only counterpart to create_auction()'s parity check — lets admin see
 # (and fix) an odd-category pool BEFORE hitting the 400 from a real create
 # attempt, instead of finding out by trial and error. Mirrors create_auction's
@@ -711,7 +725,7 @@ def preview_auction_pool():
     # (by team name) so the category counts already match the real pool.
     captains = []
     if not captain_a_id and not captain_b_id:
-        captains = match_captains(mongo.db.match_slots.find_one({"_id": ObjectId(slot_id)}))
+        captains = captains_for(mongo.db.match_slots.find_one({"_id": ObjectId(slot_id)}), window)
     excluded_captains = {cid for cid in (captain_a_id, captain_b_id) if cid} | {c["id"] for c in captains}
     available_votes = list(mongo.db.votes.find({
         "slot_id": slot_id, "window_id": str(window["_id"]), "availability": "available",
@@ -720,10 +734,15 @@ def preview_auction_pool():
     voters = list(mongo.db.users.find({"_id": {"$in": [ObjectId(i) for i in voter_ids]}}))
     users_map = {str(v["_id"]): v for v in voters}
 
+    # This match's own group changes and sit-outs (services/auction_plan.py).
+    plan = plan_for(window)
     by_group = {g: [] for g in AUCTION_GROUPS}
-    missing_category = []
+    missing_category, sitting_out = [], []
     for v in voters:
-        cat = v.get("auction_category")
+        if str(v["_id"]) in plan["sit_out"]:
+            sitting_out.append({"user_id": str(v["_id"]), "name": v["name"]})
+            continue
+        cat = effective_category(v, plan)
         if not cat:
             missing_category.append({"user_id": str(v["_id"]), "name": v["name"]})
             continue
@@ -750,6 +769,7 @@ def preview_auction_pool():
         "total_voters": len(voters),
         "captains_excluded": captains,
         "missing_category": missing_category,
+        "sitting_out": sitting_out,
         "groups": groups,
         "is_balanced": all(g["is_balanced"] for g in groups),
     })
@@ -795,6 +815,9 @@ def create_auction():
                      f"nothing else can be created for it"
         }), 400
 
+    plan = plan_for(window)
+    holdout_ids |= set(plan["sit_out"])
+
     available_votes = list(mongo.db.votes.find({
         "slot_id": slot_id, "window_id": str(window["_id"]), "availability": "available",
     }))
@@ -820,7 +843,7 @@ def create_auction():
     if not voter_ids:
         return jsonify({"error": "No one (other than the two captains) has voted available for this slot"}), 400
     voters = list(mongo.db.users.find({"_id": {"$in": [ObjectId(i) for i in voter_ids]}}))
-    missing_category = [v["name"] for v in voters if not v.get("auction_category")]
+    missing_category = [v["name"] for v in voters if not effective_category(v, plan)]
     if missing_category:
         return jsonify({
             "error": f"These players need an auction_category set first: {', '.join(missing_category)}"
@@ -828,7 +851,7 @@ def create_auction():
 
     counts_by_group = {g: 0 for g in AUCTION_GROUPS}
     for v in voters:
-        counts_by_group[v["auction_category"]] += 1
+        counts_by_group[effective_category(v, plan)] += 1
     unbalanced = [g for g in AUCTION_GROUPS if counts_by_group[g] % 2 != 0]
     if unbalanced:
         return jsonify({
@@ -879,7 +902,7 @@ def create_auction():
         mongo.db.auction_players.insert_one({
             "auction_id": auction_id,
             "user_id": str(v["_id"]),
-            "category": v["auction_category"],
+            "category": effective_category(v, plan),
             "status": "available",
             "sold_to": None,
             "sold_price": None,

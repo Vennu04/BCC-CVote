@@ -24,6 +24,7 @@ INDEX_SPECS = [
     ("auction_bids", "auction_id", {}),
     ("auction_release_log", "auction_id", {}),
     ("attendance_credits", [("slot_id", 1), ("window_id", 1)], {}),
+    ("attendance_credits", [("slot_id", 1), ("window_id", 1), ("user_id", 1)], {"unique": True}),
     ("league_matches", "created_at", {}),
     ("push_subscriptions", "endpoint", {"unique": True}),
     ("push_subscriptions", "user_id", {}),
@@ -37,6 +38,11 @@ INDEX_SPECS = [
     ("schedule_proposals", [("fixture_id", 1), ("status", 1)], {}),
     ("schedule_proposals", [("status", 1), ("captain_ids", 1)], {}),
     ("tournaments", "seed", {"unique": True, "sparse": True}),
+    # Only one tournament can be ongoing, whatever two admins tap at once.
+    ("tournaments", "status", {"name": "one_ongoing", "unique": True, "partialFilterExpression": {"status": "active"}}),
+    ("teams", "key", {"unique": True}),
+    ("tournament_teams", [("tournament_id", 1), ("team_id", 1)],
+     {"unique": True, "partialFilterExpression": {"team_id": {"$exists": True}}}),
 ]
 
 

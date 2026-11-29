@@ -2,109 +2,24 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import toast from "react-hot-toast";
 import api from "../../utils/api";
-import Navbar from "../../components/Navbar";
+import { Shell, Question, Pick, Big, BigLink, Card, Count3 } from "../../components/Guided";
 import { LoadingState } from "../../components/LoadingState";
 import { TeamsVs } from "../../components/TeamCrest";
 import { formatDateDisplay } from "../../utils/formatDate";
 import { buildWhatsAppSummary, buildPlayerListText, ACTIVE_AUCTION_KEY } from "../../utils/auctionShare";
-import {
-  STEP_KEYS, STEP_TITLES, computeSteps, groupName, getSitOuts, setSitOut, clearSitOut, wasShared, markShared,
-} from "../../utils/week";
-import { Check, ChevronLeft, ChevronDown, ChevronUp, X, Copy, Calendar, Clock, MapPin, Users, MessageCircle } from "lucide-react";
+import { groupLabel, isStage } from "../../utils/groupLabel";
+import { groupName, wasShared, markShared } from "../../utils/week";
+import { Check, ChevronLeft, Copy, Calendar, Clock, MapPin, Plus, Users, MessageCircle } from "lucide-react";
 import { CATEGORY_ORDER } from "../../utils/categories";
-import CategoryTag from "../../components/CategoryTag";
+import PlayingStep from "./steps/PlayingStep";
+import PoolStep from "./steps/PoolStep";
+import AttendanceTaker from "../../components/AttendanceTaker";
+import CaptainPicker from "../../components/CaptainPicker";
 
 // One guided screen per "This week" step: a single big question, plain
-// numbers, one green button, and a safe way back. Everything here calls the
-// same endpoints the full admin pages use — nothing new on the server.
+// numbers, one green button, and a safe way back.
 
 const CATS = CATEGORY_ORDER;
-
-// ---------- shared pieces ----------
-function Shell({ stepKey, match, children }) {
-  const n = STEP_KEYS.indexOf(stepKey) + 1;
-  const steps = match ? computeSteps(match, { sitOuts: getSitOuts(match.slot_id), shared: wasShared(match.slot_id) }) : [];
-  const back = match ? `/manage?slot=${match.slot_id}` : "/manage";
-  return (
-    <div className="min-h-screen bg-brand-ground">
-      <Navbar />
-      <div className="bg-brand-navy text-white">
-        <div className="max-w-xl mx-auto px-4 pt-3 pb-4">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-sm font-bold text-white/80">Step {n} of {STEP_KEYS.length}{match ? ` · ${match.label}` : ""}</span>
-            <Link to={back} className="flex items-center gap-1 text-sm font-bold text-white/80 min-h-[44px] px-2 -mr-2"><X size={18} /> Close</Link>
-          </div>
-          <h1 className="font-display font-extrabold text-[30px] uppercase tracking-wide leading-none">{STEP_TITLES[stepKey]}</h1>
-          {steps.length > 0 && (
-            <div className="flex gap-1 mt-3" aria-hidden="true">
-              {steps.map((s) => (
-                <span key={s.key} className={`flex-1 h-1.5 rounded-full ${s.done ? "bg-pitch-400" : s.key === stepKey ? "bg-brand-gold" : "bg-white/20"}`} />
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
-      <div className="max-w-xl mx-auto px-4 py-5">{children}</div>
-    </div>
-  );
-}
-
-const Question = ({ children, hint }) => (
-  <>
-    <h2 className="text-2xl font-black text-brand-ink leading-tight text-balance">{children}</h2>
-    {hint && <p className="text-brand-muted mt-1.5 mb-4">{hint}</p>}
-    {!hint && <div className="h-4" />}
-  </>
-);
-
-function Pick({ selected, onClick, children, note }) {
-  return (
-    <button type="button" onClick={onClick} aria-pressed={!!selected}
-      className={`w-full flex items-center gap-3 text-left rounded-2xl border-2 px-4 min-h-[56px] py-2.5 mb-2 font-bold text-brand-ink transition-colors duration-150 ${
-        selected ? "border-brand-navy bg-[#eef2f8]" : "border-brand-line bg-white hover:border-gray-300"}`}>
-      <span className="flex-1">{children}{note && <span className="block text-sm font-semibold text-brand-muted">{note}</span>}</span>
-      {selected && <Check size={20} className="text-brand-navy" strokeWidth={3} />}
-    </button>
-  );
-}
-
-function Big({ kind = "green", children, ...rest }) {
-  const cls = {
-    green: "bg-brand-gold text-brand-navy border-brand-gold",
-    white: "bg-white text-brand-navy border-brand-navy",
-    red: "bg-white text-[#a1251b] border-[#f3c4bf]",
-  }[kind];
-  return (
-    <button type="button" {...rest}
-      className={`w-full min-h-[56px] rounded-2xl border-2 font-extrabold text-lg mt-3 flex items-center justify-center gap-2 px-4 transition-transform duration-150 active:scale-[0.98] disabled:opacity-45 disabled:active:scale-100 ${cls}`}>
-      {children}
-    </button>
-  );
-}
-
-function BigLink({ to, kind = "green", children }) {
-  const cls = kind === "green" ? "bg-brand-gold text-brand-navy border-brand-gold" : "bg-white text-brand-navy border-brand-navy";
-  return (
-    <Link to={to} className={`w-full min-h-[56px] rounded-2xl border-2 font-extrabold text-lg mt-3 flex items-center justify-center gap-2 px-4 ${cls}`}>
-      {children}
-    </Link>
-  );
-}
-
-const Card = ({ children, className = "" }) => <div className={`bg-white rounded-2xl shadow-soft p-4 mb-3 ${className}`}>{children}</div>;
-
-function Count3({ a, b, c }) {
-  return (
-    <div className="grid grid-cols-3 gap-2 mb-3">
-      {[[a, "In", "text-pitch-700"], [b, "Out", "text-[#b42318]"], [c, "No answer", "text-brand-navy"]].map(([v, l, tone]) => (
-        <div key={l} className="bg-white rounded-2xl shadow-soft py-3 text-center">
-          <span className={`block font-display font-extrabold text-[34px] leading-none tabular-nums ${tone}`}>{v ?? "—"}</span>
-          <span className="block text-xs font-bold text-brand-muted mt-1">{l}</span>
-        </div>
-      ))}
-    </div>
-  );
-}
 
 const nextDate = (weekday) => {
   // weekday: 6 = Saturday, 0 = Sunday — the next one from today, in India time.
@@ -123,20 +38,36 @@ const time12 = (hhmm) => {
 function SetupStep() {
   const navigate = useNavigate();
   const [fixtures, setFixtures] = useState(null);
-  const [group, setGroup] = useState("A");
+  const [group, setGroup] = useState("");
+  const [params] = useSearchParams();
+  const wanted = params.get("fixture");
   const [groups, setGroups] = useState(["A", "B", "C"]);
+  const [teams, setTeams] = useState([]);
+  const [pair, setPair] = useState({ a: "", b: "" });
+  const [newTeam, setNewTeam] = useState("");
+  const [addingTeam, setAddingTeam] = useState(false);
   const [page, setPage] = useState(0);
   const [f, setF] = useState(null);
   const [form, setForm] = useState({ date: "", time: "06:15", endTime: "10:00", venue: "", opens: "now", opensAt: "" });
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    api.get("/tournament/fixtures").then((r) => setFixtures(r.data.fixtures || [])).catch(() => setFixtures([]));
+    api.get("/tournament/fixtures").then((r) => {
+      const list = r.data.fixtures || [];
+      setFixtures(list);
+      // Open on the round that still has matches to schedule; a link from the
+      // knockout page names its match.
+      const asked = list.find((x) => x.id === wanted);
+      const open = list.filter((x) => !x.result && !x.date);
+      setGroup((asked || open[0])?.group || "");
+      if (asked) choose(asked);
+    }).catch(() => setFixtures([]));
     api.get("/tournament/teams").then((r) => {
+      setTeams(r.data.teams || []);
       const g = r.data.tournament?.groups;
-      if (g?.length) { setGroups(g); setGroup(g[0]); }
+      if (g?.length) setGroups(g);
     }).catch(() => {});
-  }, []);
+  }, [wanted]);
 
   const choose = (fx) => {
     setF(fx);
@@ -144,12 +75,32 @@ function SetupStep() {
     setPage(1);
   };
 
+  const addTeam = async () => {
+    setAddingTeam(true);
+    try {
+      const res = await api.post("/admin/tournament/teams", { name: newTeam.trim(), group: round });
+      const t = res.data.team;
+      setTeams((list) => [...list, t].sort((x, y) => x.name.localeCompare(y.name)));
+      setPair((p) => (p.a ? { ...p, b: t.id } : { ...p, a: t.id }));
+      setNewTeam("");
+      toast.success(`${t.name} added to ${groupLabel(round)}`);
+    } catch (err) {
+      toast.error(err.response?.data?.error || "Couldn't add the team");
+    } finally {
+      setAddingTeam(false);
+    }
+  };
+  const teamName = (id) => teams.find((t) => t.id === id)?.name || "";
+  const choosePair = () => choose({ id: null, team1_id: pair.a, team2_id: pair.b, team1_name: teamName(pair.a), team2_name: teamName(pair.b) });
+
   const save = async () => {
     setSaving(true);
     try {
       const body = { date: form.date, time: form.time, end_time: form.endTime, venue: form.venue };
       if (form.opens === "later" && form.opensAt) body.voting_opens_at = form.opensAt;
-      const res = await api.put(`/admin/tournament/fixtures/${f.id}`, body);
+      const res = f.id
+        ? await api.put(`/admin/tournament/fixtures/${f.id}`, body)
+        : await api.post("/admin/tournament/fixtures", { ...body, group: round, team1_id: f.team1_id, team2_id: f.team2_id });
       toast.success(form.opens === "later" ? "Match saved — voting opens at the time you picked" : "Match saved — voting is open");
       const slot = res.data?.match_slot_id || res.data?.fixture?.match_slot_id;
       navigate(slot ? `/manage?slot=${slot}` : "/manage");
@@ -161,7 +112,9 @@ function SetupStep() {
   };
 
   if (!fixtures) return <Shell stepKey="setup"><LoadingState /></Shell>;
-  const list = fixtures.filter((x) => x.group === group && !x.result)
+  const rounds = [...groups, ...new Set(fixtures.map((x) => x.group).filter((g) => g && !groups.includes(g)))];
+  const round = rounds.includes(group) ? group : rounds[0];
+  const list = fixtures.filter((x) => x.group === round && !x.result)
     .sort((a, b) => (!!a.date - !!b.date) || a.match_number - b.match_number);
 
   return (
@@ -170,20 +123,47 @@ function SetupStep() {
         <>
           <Question hint="Pick the fixture you want to schedule (or move).">Which match?</Question>
           <div className="flex gap-2 mb-3 overflow-x-auto">
-            {groups.map((g) => (
-              <button key={g} type="button" onClick={() => setGroup(g)} aria-pressed={group === g}
-                className={`flex-1 min-w-[5rem] min-h-[48px] rounded-2xl font-black ${group === g ? "bg-brand-navy text-white" : "bg-white text-gray-700 shadow-soft"}`}>Group {g}</button>
+            {rounds.map((g) => (
+              <button key={g} type="button" onClick={() => setGroup(g)} aria-pressed={round === g}
+                className={`flex-1 min-w-[5rem] min-h-[48px] rounded-2xl font-black ${round === g ? "bg-brand-navy text-white" : "bg-white text-gray-700 shadow-soft"}`}>{groupLabel(g)}</button>
             ))}
           </div>
           <BigLink to="/schedule" kind="white">Or let the two captains agree a date</BigLink>
           <div className="h-3" />
-          {list.length === 0 && <p className="text-brand-muted">No open fixtures in Group {group}.</p>}
+          {list.length === 0 && <p className="text-brand-muted">No open fixtures in {groupLabel(round)}.</p>}
           {list.map((fx) => (
             <Pick key={fx.id} onClick={() => choose(fx)}
               note={fx.date ? `Now ${formatDateDisplay(fx.date)}${fx.time ? ` · ${time12(fx.time)}` : ""} — tap to move it` : "Not scheduled yet"}>
               {fx.team1_name} vs {fx.team2_name}
             </Pick>
           ))}
+          {isStage(round)
+            ? <BigLink to="/manage/tournaments" kind="white">Add {round} matches in Tournaments</BigLink>
+            : <Big kind="white" onClick={() => setPage(6)}><Plus size={20} /> A match that isn't listed</Big>}
+        </>
+      )}
+      {page === 6 && (
+        <>
+          <Question hint={`Pick any two teams. It's saved under ${groupLabel(round)}.`}>Who is playing?</Question>
+          {[["a", "First team"], ["b", "Second team"]].map(([key, label]) => (
+            <label key={key} className="block mb-3">
+              <span className="block text-sm font-bold text-gray-700 mb-1">{label}</span>
+              <select className="input-field min-h-[52px]" value={pair[key]} onChange={(e) => setPair({ ...pair, [key]: e.target.value })}>
+                <option value="">Choose a team…</option>
+                {teams.filter((t) => t.id !== pair[key === "a" ? "b" : "a"]).map((t) => <option key={t.id} value={t.id}>{t.name} · {groupLabel(t.group)}</option>)}
+              </select>
+            </label>
+          ))}
+          <Card>
+            <label className="block text-sm font-bold text-gray-700 mb-1" htmlFor="setup-newteam">+ Create a new team ({groupLabel(round)})</label>
+            <div className="flex gap-2">
+              <input id="setup-newteam" className="input-field flex-1" placeholder="Team name" value={newTeam} onChange={(e) => setNewTeam(e.target.value)} />
+              <button type="button" className="btn-secondary min-h-[48px] px-4" disabled={!newTeam.trim() || addingTeam} onClick={addTeam}>{addingTeam ? "Adding…" : "Add"}</button>
+            </div>
+          </Card>
+          <Big onClick={choosePair} disabled={!pair.a || !pair.b}>Next</Big>
+          <Big kind="white" onClick={() => setPage(0)}><ChevronLeft size={20} /> Back</Big>
+          <Link to="/manage/matches/windows#extra" className="block text-center font-bold text-brand-navy mt-4 min-h-[44px]">A match without teams (practice, holiday) ›</Link>
         </>
       )}
       {page === 1 && (
@@ -197,7 +177,7 @@ function SetupStep() {
           <label className="block text-sm font-bold text-gray-700 mt-3 mb-1" htmlFor="setup-date">Another day</label>
           <input id="setup-date" type="date" className="input-field" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} />
           <Big onClick={() => setPage(2)} disabled={!form.date}>Next</Big>
-          <Big kind="white" onClick={() => setPage(0)}><ChevronLeft size={20} /> Back</Big>
+          <Big kind="white" onClick={() => setPage(f.id ? 0 : 6)}><ChevronLeft size={20} /> Back</Big>
         </>
       )}
       {page === 2 && (
@@ -265,180 +245,6 @@ function SetupStep() {
   );
 }
 
-// ---------- step 2: watch the votes ----------
-function VotesStep({ match, reload }) {
-  const [dash, setDash] = useState(null);
-  const [busy, setBusy] = useState(null);
-  const [openGroups, setOpenGroups] = useState({});
-  const [showAllPending, setShowAllPending] = useState(false);
-  const load = useCallback(() => api.get("/admin/dashboard").then((r) => setDash(r.data)).catch(() => {}), []);
-  useEffect(() => { load(); const t = setInterval(load, 15000); return () => clearInterval(t); }, [load]);
-
-  const summary = dash?.slots?.find((s) => s.slot_id === match.slot_id);
-  const answerOf = (row) => row.votes.find((v) => v.slot_id === match.slot_id)?.availability || null;
-  const peopleWith = (answer) => (dash?.vote_matrix || [])
-    .filter((row) => answerOf(row) === answer)
-    .map((row) => row.captain).sort((a, b) => a.name.localeCompare(b.name));
-  const pending = peopleWith(null);
-  const playing = peopleWith("available");
-  const notPlaying = peopleWith("not_available");
-  const captainIds = new Set((match.captains || []).map((c) => c.id));
-  // The auction pool: everyone playing except the two captains, by group.
-  const pool = playing.filter((p) => !captainIds.has(p.id));
-  const playingGroups = [...CATS, null]
-    .map((cat) => ({ cat, people: pool.filter((p) => (CATS.includes(p.auction_category) ? p.auction_category : null) === cat) }))
-    .filter((g) => g.people.length > 0);
-  const captainRows = (match.captains || []).map((c) => {
-    const row = (dash?.vote_matrix || []).find((r) => r.captain.id === c.id);
-    return { ...c, answer: row ? answerOf(row) : null };
-  });
-
-  // Takes someone's answer away completely (back to "Haven't answered") —
-  // for a last-minute drop-out who shouldn't be recorded as In or Out.
-  const remove = async (person) => {
-    setBusy(person.id);
-    try {
-      await api.delete(`/admin/votes/${match.slot_id}/${person.id}`);
-      toast.success(`${person.name} removed from this match`);
-      await load(); reload();
-    } catch (err) {
-      toast.error(err.response?.data?.error || "Couldn't remove them");
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const mark = async (person, availability) => {
-    setBusy(person.id);
-    try {
-      await api.post("/admin/votes", { user_id: person.id, slot_id: match.slot_id, availability });
-      toast.success(`${person.name}: ${availability === "available" ? "playing" : "not playing"}`);
-      await load(); reload();
-    } catch (err) {
-      toast.error(err.response?.data?.error || "Couldn't save that answer");
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const IN_BTN = "min-h-[44px] px-3 rounded-xl bg-pitch-50 text-pitch-800 font-extrabold inline-flex items-center gap-1 disabled:opacity-50";
-  const OUT_BTN = "min-h-[44px] px-3 rounded-xl bg-[#fce8e6] text-[#a1251b] font-extrabold inline-flex items-center gap-1 disabled:opacity-50";
-  const REMOVE_BTN = "min-h-[44px] px-3 rounded-xl border border-brand-line bg-white text-brand-ink font-bold disabled:opacity-50";
-  // Small groups stay open; big ones start folded so the page stays short.
-  const isOpen = (key, size) => openGroups[key] ?? size <= 4;
-  const toggle = (key, size) => setOpenGroups((o) => ({ ...o, [key]: !isOpen(key, size) }));
-  const pendingShown = showAllPending ? pending : pending.slice(0, 6);
-
-  return (
-    <Shell stepKey="votes" match={match}>
-      <Question hint="This updates by itself every few seconds.">Who's playing?</Question>
-      <Count3 a={summary?.available} b={summary?.not_available} c={summary?.no_response} />
-      {summary?.maybe > 0 && <p className="text-sm text-brand-muted -mt-1 mb-3">{summary.maybe} marked “maybe” by an admin.</p>}
-
-      {captainRows.length > 0 && (
-        <Card>
-          <h3 className="text-xs font-extrabold tracking-wider uppercase text-brand-muted mb-1">Captains · not in the auction</h3>
-          <ul className="divide-y divide-brand-line">
-            {captainRows.map((c) => (
-              <li key={c.id} className="flex items-center gap-2 py-2 min-h-[48px]">
-                <span className="flex-1 min-w-0">
-                  <span className="font-bold text-brand-ink">{c.name}</span>
-                  <span className="text-sm text-brand-muted"> · {c.team_name}</span>
-                </span>
-                <span className={`text-xs font-extrabold rounded-full px-2.5 py-1 ${c.answer === "available" ? "bg-pitch-50 text-pitch-800" : c.answer === "not_available" ? "bg-[#fce8e6] text-[#a1251b]" : "bg-[#e6e9ee] text-[#334155]"}`}>
-                  {c.answer === "available" ? "In" : c.answer === "not_available" ? "Out" : "No answer yet"}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </Card>
-      )}
-
-      <div className="flex items-center justify-between mt-4 mb-2 px-1">
-        <h3 className="font-extrabold text-brand-ink text-lg">Playing <span className="font-display text-2xl text-pitch-700">{pool.length}</span></h3>
-        <span className="text-xs text-brand-muted text-right"><b>Out</b> = not coming · <b>Remove</b> = clear their answer</span>
-      </div>
-      {!dash ? <LoadingState /> : pool.length === 0 ? (
-        <Card><p className="text-brand-muted">Nobody yet.</p></Card>
-      ) : playingGroups.map((g) => {
-        const key = g.cat || "none";
-        const open = isOpen(key, g.people.length);
-        const odd = !g.cat || g.people.length % 2;
-        return (
-          <div key={key} className="bg-white rounded-2xl shadow-soft mb-2.5 overflow-hidden">
-            <button type="button" onClick={() => toggle(key, g.people.length)} aria-expanded={open}
-              className="w-full flex items-center justify-between gap-2 px-4 min-h-[56px]">
-              <span className="flex items-center gap-2">
-                <CategoryTag category={g.cat} />
-                <span className="font-extrabold text-brand-ink">{g.people.length} playing</span>
-              </span>
-              <span className="flex items-center gap-2 text-xs font-extrabold">
-                <span className={odd ? "text-[#7a4f00] bg-[#fff3d1] rounded-full px-2 py-0.5" : "text-pitch-700"}>{!g.cat ? "Needs a group" : odd ? "Odd" : "Even"}</span>
-                {open ? <ChevronUp size={18} className="text-brand-muted" /> : <ChevronDown size={18} className="text-brand-muted" />}
-              </span>
-            </button>
-            {open && (
-              <ol className="divide-y divide-brand-line border-t border-brand-line px-4">
-                {g.people.map((p) => (
-                  <li key={p.id} className="flex items-center gap-2 py-1.5 min-h-[52px]">
-                    <span className="flex-1 min-w-0 font-bold text-brand-ink">{p.name}</span>
-                    <button type="button" disabled={busy === p.id} onClick={() => mark(p, "not_available")} className={OUT_BTN}>Out</button>
-                    <button type="button" disabled={busy === p.id} onClick={() => remove(p)} className={REMOVE_BTN}>Remove</button>
-                  </li>
-                ))}
-              </ol>
-            )}
-          </div>
-        );
-      })}
-
-      <Card className="mt-4">
-        <div className="flex items-center justify-between mb-1">
-          <h3 className="font-extrabold text-brand-ink">Haven't answered ({pending.length})</h3>
-          <span className="text-xs text-brand-muted">answer for them</span>
-        </div>
-        {!dash ? <LoadingState /> : pending.length === 0 ? (
-          <p className="text-brand-muted py-2">Everyone has answered.</p>
-        ) : (
-          <>
-            <ul className="divide-y divide-brand-line">
-              {pendingShown.map((p) => (
-                <li key={p.id} className="flex items-center gap-2 py-1.5 min-h-[52px]">
-                  <span className="flex-1 font-bold text-brand-ink">{p.name}</span>
-                  <button type="button" disabled={busy === p.id} onClick={() => mark(p, "available")} className={IN_BTN}><Check size={15} strokeWidth={3} /> In</button>
-                  <button type="button" disabled={busy === p.id} onClick={() => mark(p, "not_available")} className={OUT_BTN}><X size={15} strokeWidth={3} /> Out</button>
-                </li>
-              ))}
-            </ul>
-            {pending.length > 6 && (
-              <button type="button" onClick={() => setShowAllPending((v) => !v)}
-                className="w-full min-h-[44px] mt-1 text-sm font-bold text-brand-navy flex items-center justify-center gap-1">
-                {showAllPending ? <>Show fewer <ChevronUp size={16} /></> : <>Show all {pending.length} <ChevronDown size={16} /></>}
-              </button>
-            )}
-          </>
-        )}
-      </Card>
-
-      {notPlaying.length > 0 && (
-        <Card>
-          <h3 className="font-extrabold text-brand-ink mb-1">Not playing ({notPlaying.length})</h3>
-          <ul className="divide-y divide-brand-line">
-            {notPlaying.map((p) => (
-              <li key={p.id} className="flex items-center gap-2 py-1.5 min-h-[52px]">
-                <span className="flex-1 font-semibold text-brand-muted">{p.name}</span>
-                <button type="button" disabled={busy === p.id} onClick={() => mark(p, "available")} className={IN_BTN}><Check size={15} strokeWidth={3} /> In</button>
-                <button type="button" disabled={busy === p.id} onClick={() => remove(p)} className={REMOVE_BTN}>Remove</button>
-              </li>
-            ))}
-          </ul>
-        </Card>
-      )}
-      <BigLink to={`/manage?slot=${match.slot_id}`}>Done</BigLink>
-    </Shell>
-  );
-}
-
 // ---------- step 3: close voting ----------
 function CloseStep({ match, reload }) {
   const navigate = useNavigate();
@@ -480,179 +286,13 @@ function CloseStep({ match, reload }) {
   );
 }
 
-// ---------- step 4: credit attendance ----------
+// ---------- step 4: who turned up ----------
 function AttendStep({ match, reload }) {
-  const [data, setData] = useState(null);
-  const [busy, setBusy] = useState(false);
-  const load = useCallback(() => api.get("/admin/attendance/suggest", { params: { slot_id: match.slot_id } }).then((r) => setData(r.data)).catch(() => setData({ candidates: [], eligible_count: 0 })), [match.slot_id]);
-  useEffect(() => { load(); }, [load]);
-
-  const credit = async () => {
-    setBusy(true);
-    try {
-      const res = await api.post("/admin/attendance/suggest/apply", { slot_id: match.slot_id });
-      toast.success(res.data?.message || "Attendance credited");
-      await load(); reload();
-    } catch (err) {
-      toast.error(err.response?.data?.error || "Couldn't credit attendance");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  if (!data) return <Shell stepKey="attend" match={match}><LoadingState /></Shell>;
-  const todo = data.candidates.filter((c) => !c.already_credited);
-  if (todo.length === 0) {
-    return (
-      <Shell stepKey="attend" match={match}>
-        <Question hint="A match can't be counted twice.">Done — everyone playing got +1 ✓</Question>
-        <BigLink to={`/manage?slot=${match.slot_id}`}>Back to This week</BigLink>
-      </Shell>
-    );
-  }
   return (
     <Shell stepKey="attend" match={match}>
-      <Question hint="Each gets +1 “present” and +1 “total”.">Give +1 attendance to these {todo.length} players?</Question>
-      <Card><p className="leading-8 text-gray-800">{todo.map((c) => c.name).join(" · ")}</p></Card>
-      <Big onClick={credit} disabled={busy}><Check size={20} /> {busy ? "Saving…" : `Give ${todo.length} players +1`}</Big>
-      <BigLink to={`/manage?slot=${match.slot_id}`} kind="white">Not yet</BigLink>
-    </Shell>
-  );
-}
-
-// ---------- step 5: fix odd numbers ----------
-function CategoryPicker({ person, onDone, onCancel }) {
-  const [busy, setBusy] = useState(false);
-  const save = async (cat) => {
-    setBusy(true);
-    try {
-      try {
-        await api.put(`/admin/players/${person.user_id}`, { auction_category: cat });
-      } catch (err) {
-        if (err.response?.status !== 404) throw err;
-        await api.put(`/admin/captains/${person.user_id}`, { auction_category: cat });
-      }
-      toast.success(`${person.name} moved to ${groupName(cat)}`);
-      onDone();
-    } catch (err) {
-      toast.error(err.response?.data?.error || "Couldn't change the group");
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <div className="fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center" onClick={onCancel}>
-      <div className="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl p-5" onClick={(e) => e.stopPropagation()} role="dialog" aria-label={`Choose a group for ${person.name}`}>
-        <h3 className="text-xl font-black text-brand-ink">Which group is {person.name} in?</h3>
-        <p className="text-sm text-brand-muted mb-3">This changes their group for every auction from now on.</p>
-        <div className="grid grid-cols-2 gap-2">
-          {CATS.map((c) => (
-            <button key={c} type="button" disabled={busy} onClick={() => save(c)}
-              className={`min-h-[56px] rounded-2xl border-2 font-bold ${person.category === c ? "border-pitch-600 bg-pitch-50" : "border-gray-200"}`}>{groupName(c)}</button>
-          ))}
-        </div>
-        <Big kind="white" onClick={onCancel}>Cancel</Big>
-      </div>
-    </div>
-  );
-}
-
-// Captains run the draft and are never auctioned, so they're left out of
-// every group's count.
-function CaptainsNote({ captains }) {
-  if (!captains?.length) return null;
-  return (
-    <Card className="ring-2 ring-pitch-200">
-      <p className="text-brand-ink"><b>{captains.map((c) => `${c.name} (${c.team_name})`).join(" and ")}</b>{" "}
-        {captains.length > 1 ? "are captains" : "is a captain"} in this match, so they're not in any group.</p>
-    </Card>
-  );
-}
-
-function OddStep({ match, reload }) {
-  const navigate = useNavigate();
-  const [preview, setPreview] = useState(null);
-  const [sitOuts, setSitOuts] = useState(() => getSitOuts(match.slot_id));
-  const [moving, setMoving] = useState(null);
-  const load = useCallback(() => api.get("/admin/auction/preview", { params: { slot_id: match.slot_id } })
-    .then((r) => setPreview(r.data)).catch((err) => setPreview({ error: err.response?.data?.error || "Couldn't load the players" })), [match.slot_id]);
-  useEffect(() => { load(); }, [load]);
-
-  const choose = (g, uid) => { setSitOut(match.slot_id, g, uid); setSitOuts(getSitOuts(match.slot_id)); };
-  const undo = (g) => { clearSitOut(match.slot_id, g); setSitOuts(getSitOuts(match.slot_id)); };
-
-  if (!preview) return <Shell stepKey="odd" match={match}><LoadingState /></Shell>;
-  if (preview.error) return <Shell stepKey="odd" match={match}><Card>{preview.error}</Card></Shell>;
-
-  const groups = preview.groups || [];
-  const odd = groups.filter((g) => !g.is_balanced);
-  const unresolved = odd.filter((g) => !sitOuts[g.category] || !g.players.some((p) => p.user_id === sitOuts[g.category]));
-  const missing = preview.missing_category || [];
-  const nameOf = (g, uid) => g.players.find((p) => p.user_id === uid)?.name;
-
-  return (
-    <Shell stepKey="odd" match={match}>
-      <Question hint="Each team gets half of every group, so every group needs an even number.">Are the groups even?</Question>
-      <CaptainsNote captains={preview.captains_excluded} />
-      <div className="grid grid-cols-2 gap-2 mb-4">
-        {groups.map((g) => {
-          const out = sitOuts[g.category] && !g.is_balanced ? 1 : 0;
-          const n = g.count - out;
-          return (
-            <div key={g.category} className={`bg-white rounded-2xl shadow-soft py-3 text-center ${n % 2 ? "ring-2 ring-red-500" : ""}`}>
-              <span className="block text-3xl font-black tabular-nums text-brand-navy">{n}</span>
-              <span className="block text-sm font-bold text-brand-muted">{groupName(g.category)}{n % 2 ? " · odd" : ""}</span>
-            </div>
-          );
-        })}
-      </div>
-
-      {odd.map((g) => {
-        const chosen = sitOuts[g.category] && nameOf(g, sitOuts[g.category]);
-        return (
-          <Card key={g.category} className={chosen ? "" : "ring-2 ring-red-200"}>
-            <h3 className="font-black text-brand-ink text-lg">{groupName(g.category)} has {g.count} players</h3>
-            {chosen ? (
-              <div className="flex items-center justify-between gap-2 mt-2">
-                <p className="text-gray-800"><b>{chosen}</b> sits out this auction only.</p>
-                <button type="button" onClick={() => undo(g.category)} className="min-h-[44px] px-3 rounded-xl border-2 border-gray-200 font-bold">Change</button>
-              </div>
-            ) : (
-              <>
-                <p className="text-brand-muted mb-2">Easiest: pick one player to sit out this week. Their profile doesn't change.</p>
-                {[...g.players].sort((a, b) => (b.user_id === g.suggested_holdout_id) - (a.user_id === g.suggested_holdout_id)).map((p) => (
-                  <Pick key={p.user_id} onClick={() => choose(g.category, p.user_id)} note={p.user_id === g.suggested_holdout_id ? "Suggested — would be released last anyway" : null}>
-                    {p.name}
-                  </Pick>
-                ))}
-                <p className="text-brand-muted mt-3 mb-1">Or move someone into another group:</p>
-                <div className="flex flex-wrap gap-2">
-                  {g.players.map((p) => (
-                    <button key={p.user_id} type="button" onClick={() => setMoving({ ...p, category: g.category })}
-                      className="min-h-[44px] px-3 rounded-xl bg-gray-100 font-semibold text-gray-800">{p.name}</button>
-                  ))}
-                </div>
-              </>
-            )}
-          </Card>
-        );
-      })}
-
-      {missing.length > 0 && (
-        <Card className="ring-2 ring-amber-200">
-          <h3 className="font-black text-brand-ink">No group yet</h3>
-          <p className="text-brand-muted mb-2">These people are playing but have no group. (The two captains don't need one.)</p>
-          <div className="flex flex-wrap gap-2">
-            {missing.map((p) => (
-              <button key={p.user_id} type="button" onClick={() => setMoving(p)} className="min-h-[44px] px-3 rounded-xl bg-amber-50 text-amber-900 font-bold">{p.name} — give a group</button>
-            ))}
-          </div>
-        </Card>
-      )}
-
-      {unresolved.length === 0 && odd.length + missing.length === 0 && <Card className="ring-2 ring-pitch-200"><b className="text-pitch-800">All groups are even ✓</b></Card>}
-      <Big disabled={unresolved.length > 0} onClick={() => navigate(`/manage?slot=${match.slot_id}`)}>{unresolved.length ? "Pick who sits out first" : "Done"}</Big>
-      {moving && <CategoryPicker person={moving} onCancel={() => setMoving(null)} onDone={() => { setMoving(null); load(); reload(); }} />}
+      <Question hint="Tick, then save once. After the match you can correct it in All tools › Attendance — nobody is ever counted twice.">Mark attendance</Question>
+      <AttendanceTaker windowId={match.window_id} onSaved={reload} />
+      <BigLink to={`/manage?slot=${match.slot_id}`} kind="white">Back to This week</BigLink>
     </Shell>
   );
 }
@@ -684,6 +324,7 @@ function PlayerListCard({ text }) {
 }
 
 // Pages: 0 Captain A · 1 Captain B · 2 Share the player list · 3 Create.
+// The choice is saved on the match, so the groups screen leaves out the same two.
 // Captains are picked first because they're never auctioned, so the list
 // the other captains plan from must already leave them out.
 function StartStep({ match }) {
@@ -693,7 +334,7 @@ function StartStep({ match }) {
   const [a, setA] = useState(null);
   const [b, setB] = useState(null);
   const [preview, setPreview] = useState(null);
-  const [sitOuts, setSitOutsState] = useState(() => getSitOuts(match.slot_id));
+  const [picking, setPicking] = useState(null); // null | "a" | "b"
   const [busy, setBusy] = useState(false);
   const [created, setCreated] = useState(null);
 
@@ -746,19 +387,32 @@ function StartStep({ match }) {
   }
 
   const groups = preview?.groups || [];
-  const odd = groups.filter((g) => !g.is_balanced);
-  const excluded = odd.map((g) => sitOuts[g.category]).filter((uid, i) => uid && odd[i].players.some((p) => p.user_id === uid));
-  const stillOdd = odd.filter((g) => !g.players.some((p) => p.user_id === sitOuts[g.category]));
+  const stillOdd = groups.filter((g) => !g.is_balanced);
   const missing = preview?.missing_category || [];
+  const sittingOut = preview?.sitting_out || [];
+  const poolSize = groups.reduce((n, g) => n + g.count, 0);
   const listReady = !!preview && !preview.error && stillOdd.length === 0 && missing.length === 0;
   const playerList = listReady ? buildPlayerListText({
-    matchLabel: match.label, captainA: a?.name, captainB: b?.name, groups, excludeIds: excluded, groupName,
+    matchLabel: match.label, captainA: a?.name, captainB: b?.name, groups, groupName,
   }) : "";
+
+  const saveCaptains = async () => {
+    setBusy(true);
+    try {
+      await api.put(`/admin/match/${match.slot_id}/captains`, { captain_ids: [a.id, b.id] });
+      setPreview(null);
+      setPage(2);
+    } catch (err) {
+      toast.error(err.response?.data?.error || "Couldn't save the captains");
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const create = async () => {
     setBusy(true);
     try {
-      const res = await api.post("/admin/auction", { slot_id: match.slot_id, captain_a_id: a.id, captain_b_id: b.id, exclude_voter_ids: excluded });
+      const res = await api.post("/admin/auction", { slot_id: match.slot_id, captain_a_id: a.id, captain_b_id: b.id });
       toast.success("Auction created — tell both captains to open the app");
       openRun(res.data.auction_id);
     } catch (err) {
@@ -772,6 +426,11 @@ function StartStep({ match }) {
   const pickList = (current, set, other) => captains.filter((c) => c.id !== other?.id).map((c) => (
     <Pick key={c.id} selected={current?.id === c.id} onClick={() => set(c)} note={c.team_name || null}>{c.name}</Pick>
   ));
+  const onPicked = (person) => {
+    setCaptains((list) => (list.some((c) => c.id === person.id) ? list : [...list, person]));
+    (picking === "a" ? setA : setB)(person);
+    setPicking(null);
+  };
 
   return (
     <Shell stepKey="start" match={match}>
@@ -780,32 +439,29 @@ function StartStep({ match }) {
           ? "Already picked from the two teams — tap Next, or choose someone else. Captains are never auctioned."
           : "They run the draft; they're never auctioned themselves. Next you'll get the player list to share with both captains."}>Who is Captain A?</Question>
         {pickList(a, setA, b)}
+        <Big kind="white" onClick={() => setPicking("a")}>Someone else — make a player captain</Big>
         <Big onClick={() => setPage(1)} disabled={!a}>Next</Big>
       </>)}
       {page === 1 && (<>
         <Question>Who is Captain B?</Question>
         {pickList(b, setB, a)}
-        <Big onClick={() => { setPreview(null); setPage(2); }} disabled={!b}>Next: player list</Big>
+        <Big kind="white" onClick={() => setPicking("b")}>Someone else — make a player captain</Big>
+        <Big onClick={saveCaptains} disabled={!b || busy}>{busy ? "Saving…" : "Next: player list"}</Big>
         <Big kind="white" onClick={() => setPage(0)}><ChevronLeft size={20} /> Back</Big>
       </>)}
       {page === 2 && (<>
         <Question hint={`${a.name} vs ${b.name} · post it in the auction WhatsApp group so both captains can plan their team before bidding.`}>Share the player list</Question>
         {!preview ? <LoadingState /> : preview.error ? <Card>{preview.error}</Card> : (<>
-          {stillOdd.map((g) => (
-            <Card key={g.category} className="ring-2 ring-red-200">
-              <p className="font-black text-brand-ink mb-2">{groupName(g.category)} is odd ({g.count}) — who sits out? (needed before the list)</p>
-              {[...g.players].sort((x, y) => (y.user_id === g.suggested_holdout_id) - (x.user_id === g.suggested_holdout_id)).slice(0, 4).map((p) => (
-                <Pick key={p.user_id} onClick={() => { setSitOut(match.slot_id, g.category, p.user_id); setSitOutsState(getSitOuts(match.slot_id)); }}
-                  note={p.user_id === g.suggested_holdout_id ? "Suggested" : null}>{p.name}</Pick>
-              ))}
-            </Card>
-          ))}
-          {missing.length > 0 && (
+          {stillOdd.length + missing.length > 0 && (
             <Card className="ring-2 ring-amber-200">
-              <p className="font-bold text-brand-ink">{missing.map((p) => p.name).join(", ")} {missing.length > 1 ? "have" : "has"} no group yet.</p>
-              <Link to={`/manage/step/odd?slot=${match.slot_id}`} className="text-pitch-700 font-bold">Give them a group in step 5 ›</Link>
+              <p className="font-bold text-brand-ink">
+                {stillOdd.length > 0 && `${stillOdd.map((g) => `${groupName(g.category)} (${g.count})`).join(", ")} ${stillOdd.length > 1 ? "are" : "is"} odd. `}
+                {missing.length > 0 && `${missing.map((p) => p.name).join(", ")} ${missing.length > 1 ? "have" : "has"} no group yet.`}
+              </p>
+              <BigLink to={`/manage/step/odd?slot=${match.slot_id}`}>Fix it in one tap</BigLink>
             </Card>
           )}
+          {sittingOut.length > 0 && <p className="text-brand-muted mb-3">Sitting out this match: {sittingOut.map((p) => p.name).join(", ")}</p>}
           {listReady && <PlayerListCard text={playerList} />}
         </>)}
         <Big kind={listReady ? "white" : "green"} onClick={() => setPage(3)} disabled={!listReady}>Next: create the auction</Big>
@@ -815,13 +471,14 @@ function StartStep({ match }) {
         <Question hint={`${a.name} vs ${b.name}`}>Ready to create the auction?</Question>
         {!preview ? <LoadingState /> : preview.error ? <Card>{preview.error}</Card> : (
           <Card>
-            <p className="font-bold text-brand-ink mb-1 flex items-center gap-2"><Users size={18} /> {groups.reduce((n, g) => n + g.count, 0) - excluded.length} players in the pool</p>
-            <p className="text-brand-muted">{groups.map((g) => `${g.count - (excluded.some((uid) => g.players.some((p) => p.user_id === uid)) ? 1 : 0)} ${groupName(g.category)}`).join(" · ")}</p>
+            <p className="font-bold text-brand-ink mb-1 flex items-center gap-2"><Users size={18} /> {poolSize} players in the pool</p>
+            <p className="text-brand-muted">{groups.filter((g) => g.count).map((g) => `${g.count} ${groupName(g.category)}`).join(" · ")}</p>
           </Card>
         )}
         <Big onClick={create} disabled={busy || !listReady}>{busy ? "Creating…" : "Create auction"}</Big>
         <Big kind="white" onClick={() => setPage(2)}><ChevronLeft size={20} /> Back to the player list</Big>
       </>)}
+      {picking && <CaptainPicker excludeId={(picking === "a" ? b : a)?.id} onPick={onPicked} onCancel={() => setPicking(null)} />}
     </Shell>
   );
 }
@@ -869,7 +526,7 @@ function ShareStep({ match }) {
 }
 
 // ---------- router ----------
-const STEPS = { votes: VotesStep, close: CloseStep, attend: AttendStep, odd: OddStep, start: StartStep, share: ShareStep };
+const STEPS = { votes: PlayingStep, close: CloseStep, attend: AttendStep, odd: PoolStep, start: StartStep, share: ShareStep };
 
 export default function GuidedStep() {
   const { step } = useParams();

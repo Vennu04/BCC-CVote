@@ -39,6 +39,7 @@ export const HUBS = [
   { key: "control", label: "This week", to: "/manage", subs: [] },
   { key: "tools", label: "All tools", to: "/manage/tools", subs: [] },
   { key: "matches", label: "Matches", to: "/manage/matches/fixtures", subs: [
+    { key: "tournaments", label: "Tournaments", to: "/manage/tournaments" },
     { key: "fixtures", label: "Fixtures & teams", to: "/manage/matches/fixtures" },
     { key: "windows", label: "Voting & extra matches", to: "/manage/matches/windows" },
   ] },

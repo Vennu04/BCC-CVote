@@ -1,3 +1,4 @@
+import { groupLabel } from "../../utils/groupLabel";
 import { useState, useEffect } from "react";
 import api from "../../utils/api";
 import toast from "react-hot-toast";
@@ -31,7 +32,7 @@ function fixtureStage(f) {
 export default function AdminTournament() {
   const [teams, setTeams] = useState([]);
   const [tournament, setTournament] = useState(null);
-  const [tourForm, setTourForm] = useState(null); // null | {mode: "groups"|"new", name, groups, copy}
+  const [tourForm, setTourForm] = useState(null); // null | {name, groups}
   const [savingTour, setSavingTour] = useState(false);
   const [captains, setCaptains] = useState([]);
   const [fixtures, setFixtures] = useState([]);
@@ -62,13 +63,18 @@ export default function AdminTournament() {
   };
 
   useEffect(fetchData, []);
-  useEffect(() => { api.get("/admin/captains").then((r) => setCaptains(r.data || [])).catch(() => {}); }, []);
+  useEffect(() => { api.get("/admin/players").then((r) => setCaptains((r.data || []).filter((p) => p.role === "captain" || p.role === "player"))).catch(() => {}); }, []);
 
   // The team's captain is picked here once; matches, auctions and This week
   // all follow it (and follow renames of the team or the captain).
   const handleSetCaptain = async (team, captainId) => {
+    const person = captains.find((c) => c.id === captainId);
     setSavingTeam(team.id);
     try {
+      if (person?.role === "player") {
+        await api.put(`/admin/players/${person.id}`, { role: "captain" });
+        setCaptains((list) => list.map((c) => (c.id === person.id ? { ...c, role: "captain" } : c)));
+      }
       await api.put(`/admin/tournament/teams/${team.id}`, { captain_id: captainId || null });
       const who = captains.find((c) => c.id === captainId)?.name;
       toast.success(who ? `${who} is now captain of ${team.name}` : `Captain cleared for ${team.name}`);
@@ -88,13 +94,8 @@ export default function AdminTournament() {
     const groups = parseGroups(tourForm.groups);
     setSavingTour(true);
     try {
-      if (tourForm.mode === "groups") {
-        await api.put(`/admin/tournaments/${tournament.id}`, { name: tourForm.name, groups });
-        toast.success("Tournament updated");
-      } else {
-        const res = await api.post("/admin/tournaments", { name: tourForm.name, groups, copy_teams: tourForm.copy });
-        toast.success(`${tourForm.name} started${res.data.copied_teams ? ` — ${res.data.copied_teams} teams copied` : ""}`);
-      }
+      await api.put(`/admin/tournaments/${tournament.id}`, { name: tourForm.name, groups });
+      toast.success("Tournament updated");
       setTourForm(null);
       fetchData();
     } catch (err) {
@@ -236,17 +237,11 @@ export default function AdminTournament() {
             <Trophy size={18} className="text-pitch-600" />
             <h2 className="font-black text-brand-ink flex-1">{tournament?.name || "Tournament"}</h2>
             <button type="button" className="btn-secondary text-sm min-h-[44px]"
-              onClick={() => setTourForm({ mode: "groups", name: tournament?.name || "", groups: GROUPS.join(", ") })}>Edit name / groups</button>
-            <button type="button" className="btn-primary text-sm min-h-[44px]"
-              onClick={() => setTourForm({ mode: "new", name: "", groups: GROUPS.join(", "), copy: true })}>Start a new tournament</button>
+              onClick={() => setTourForm({ name: tournament?.name || "", groups: GROUPS.join(", ") })}>Edit name / groups</button>
+            <Link to="/manage/tournaments" className="btn-primary text-sm min-h-[44px] flex items-center">All tournaments</Link>
           </div>
           {tourForm && (
             <div className="mt-3 border-t border-gray-100 pt-3 space-y-2">
-              {tourForm.mode === "new" && (
-                <p className="text-sm text-amber-800 bg-amber-50 rounded-xl p-2">
-                  “{tournament?.name}” will be finished and kept as history (everyone can still view it). The new tournament becomes the current one.
-                </p>
-              )}
               <label className="block text-sm font-bold text-gray-700">Name
                 <input className="input-field mt-1" value={tourForm.name} placeholder="e.g. BCC Winter Cup 2027"
                   onChange={(e) => setTourForm({ ...tourForm, name: e.target.value })} />
@@ -255,18 +250,10 @@ export default function AdminTournament() {
                 <input className="input-field mt-1" value={tourForm.groups}
                   onChange={(e) => setTourForm({ ...tourForm, groups: e.target.value })} />
               </label>
-              {tourForm.mode === "new" && (
-                <label className="flex items-center gap-2 text-sm text-gray-700 min-h-[44px]">
-                  <input type="checkbox" checked={tourForm.copy} onChange={(e) => setTourForm({ ...tourForm, copy: e.target.checked })} />
-                  Copy this tournament's teams and captains into the new one (you can change them after)
-                </label>
-              )}
               <div className="flex gap-2">
                 <button type="button" className="btn-primary flex-1 min-h-[44px]" disabled={savingTour || !tourForm.name.trim() || parseGroups(tourForm.groups).length === 0}
-                  onClick={() => (tourForm.mode === "new"
-                    ? requestConfirm(`Finish “${tournament?.name}” and start “${tourForm.name.trim()}”?`, saveTournament)
-                    : saveTournament())}>
-                  {savingTour ? "Saving…" : tourForm.mode === "new" ? "Start tournament" : "Save"}
+                  onClick={saveTournament}>
+                  {savingTour ? "Saving…" : "Save"}
                 </button>
                 <button type="button" className="btn-secondary min-h-[44px]" onClick={() => setTourForm(null)}>Cancel</button>
               </div>
@@ -284,7 +271,7 @@ export default function AdminTournament() {
                 activeGroup === g ? "bg-pitch-600 text-white" : "bg-white text-brand-muted border border-gray-200"
               }`}
             >
-              Group {g} ({teams.filter((t) => t.group === g).length})
+              {groupLabel(g)} ({teams.filter((t) => t.group === g).length})
             </button>
           ))}
         </div>
@@ -315,7 +302,10 @@ export default function AdminTournament() {
                     onChange={(e) => handleSetCaptain(t, e.target.value)}
                   >
                     <option value="">Pick captain…</option>
-                    {captains.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                    {captains.filter((c) => c.role === "captain").map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                    <optgroup label="Make a player captain">
+                      {captains.filter((c) => c.role === "player").map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                    </optgroup>
                   </select>
                   <button
                     type="button"
@@ -358,7 +348,7 @@ export default function AdminTournament() {
         <div className="card">
           <div className="flex items-center gap-2 mb-3">
             <Calendar size={18} className="text-pitch-600" />
-            <h2 className="font-bold text-brand-ink">Group {activeGroup} Fixtures</h2>
+            <h2 className="font-bold text-brand-ink">{groupLabel(activeGroup)} Fixtures</h2>
           </div>
           <div className="space-y-3 mb-4">
             {groupFixtures.map((f) => {

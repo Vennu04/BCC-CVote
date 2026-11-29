@@ -1,3 +1,4 @@
+import { groupLabel } from "../utils/groupLabel";
 import { useState } from "react";
 import WeatherForecast from "./WeatherForecast";
 import { TeamsVs } from "./TeamCrest";
@@ -71,7 +72,7 @@ export default function SlotCard({ slot, currentVote, onVote, disabled, loading,
     <div className="bg-white rounded-2xl shadow-soft p-4 flex flex-col gap-2">
       <div className="flex items-start justify-between gap-2">
         <p className="text-xs font-bold uppercase tracking-wide text-brand-muted pt-1">
-          {slot.group ? `Group ${slot.group} · ` : ""}{when}
+          {slot.group ? `${groupLabel(slot.group)} · ` : ""}{when}
         </p>
         {windowInfo && <WindowStatus windowInfo={windowInfo} />}
       </div>

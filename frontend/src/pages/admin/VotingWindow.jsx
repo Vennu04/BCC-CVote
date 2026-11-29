@@ -1,3 +1,4 @@
+import { groupLabel } from "../../utils/groupLabel";
 import { useState, useEffect, useMemo } from "react";
 import { Link, useLocation } from "react-router-dom";
 import api from "../../utils/api";
@@ -336,7 +337,7 @@ export default function VotingWindow() {
                             {matchTeams(slot) ? (
                               <>
                                 <p className="text-xs font-semibold text-brand-muted uppercase tracking-wide">
-                                  {slot.group ? `Group ${slot.group} · ` : ""}{matchWhen(slot)}
+                                  {slot.group ? `${groupLabel(slot.group)} · ` : ""}{matchWhen(slot)}
                                 </p>
                                 <h2 className="font-bold text-brand-ink">{matchTeams(slot)}</h2>
                               </>

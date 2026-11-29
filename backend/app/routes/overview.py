@@ -18,7 +18,8 @@ from ..utils.time_utils import (
     IST, effective_match_date_str, format_ist, is_voting_window_open, now_ist, utc_to_ist,
 )
 from .admin import VOTER_FILTER
-from .auction import AUCTION_GROUPS, match_captains
+from .auction import AUCTION_GROUPS, captains_for
+from ..services.auction_plan import plan_for
 from ..services.settings import get_auction_rules
 
 overview_bp = Blueprint("overview", __name__)
@@ -53,10 +54,10 @@ def _window_state(window):
     return "closed"
 
 
-def _steps(state, available, credited, odd, auction_status):
+def _steps(state, available, credited, odd, auction_status, saved=False):
     voting_done = state == "closed" or auction_status is not None
     auction_done = auction_status == "completed"
-    attendance_done = auction_done or (available > 0 and credited >= available)
+    attendance_done = auction_done or saved or (available > 0 and credited >= available)
     categories_done = auction_status is not None or (voting_done and not odd)
     steps = []
     for key, done in (("voting", voting_done), ("attendance", attendance_done),
@@ -107,20 +108,22 @@ def admin_overview():
                     available_ids.append(v["captain_id"])
         # The match's two captains are never auctioned, so they don't count
         # toward any category (they still count as "available" — they play).
-        captains = match_captains(slot)
+        captains = captains_for(slot, window)
         captain_ids = {c["id"] for c in captains}
         by_group = {g: 0 for g in AUCTION_GROUPS}
         uncategorised = 0
+        plan = plan_for(window)  # this match's own group changes and sit-outs
         for uid in available_ids:
-            if uid in captain_ids:
+            if uid in captain_ids or uid in plan["sit_out"]:
                 continue
-            cat = category_of.get(uid)
+            cat = plan["moves"].get(uid) or category_of.get(uid)
             if cat in by_group:
                 by_group[cat] += 1
             else:
                 uncategorised += 1
         odd = [g for g in AUCTION_GROUPS if by_group[g] % 2]
-        credited = mongo.db.attendance_credits.count_documents({"slot_id": sid, "window_id": wid}) if wid else 0
+        credited = mongo.db.attendance_credits.count_documents({"slot_id": sid, "window_id": wid, "present": {"$ne": False}}) if wid else 0
+        attendance_saved = bool((window or {}).get("attendance_saved_at"))
         auction = mongo.db.auctions.find_one({"window_id": wid}, sort=[("created_at", -1)]) if wid else None
         auction_status = auction.get("status") if auction else None
 
@@ -131,6 +134,7 @@ def admin_overview():
 
         matches.append({
             "slot_id": sid,
+            "window_id": wid,
             "label": label,
             "group": slot.get("group"),
             "match_date": match_date.isoformat(),
@@ -148,8 +152,10 @@ def admin_overview():
             "odd_groups": odd,
             "captains": captains,
             "attendance_credited": credited,
+            "attendance_saved": attendance_saved,
+            "sitting_out": sum(1 for uid in available_ids if uid in plan["sit_out"]),
             "auction": {"id": str(auction["_id"]), "status": auction_status} if auction else None,
-            "steps": _steps(state, len(available_ids), credited, odd, auction_status),
+            "steps": _steps(state, len(available_ids), credited, odd, auction_status, attendance_saved),
         })
 
         if auction_status == "completed":
@@ -171,7 +177,7 @@ def admin_overview():
         if uncategorised > 2 and not auction:
             todos.append({"level": "gold", "title": f"{uncategorised} available players have no category",
                           "detail": f"{where} · captains don't need one", "link": "/manage/players/people"})
-        if state == "closed" and available_ids and credited < len(available_ids):
+        if state == "closed" and available_ids and not attendance_saved and credited < len(available_ids):
             todos.append({"level": "blue", "title": "Credit attendance", "detail": f"{where} · {len(available_ids) - credited} to credit",
                           "link": "/manage/players/attendance"})
         if state == "open" and window and len(voter_ids - voted_ids) > 0:
