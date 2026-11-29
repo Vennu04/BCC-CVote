@@ -82,6 +82,25 @@ def _body():
     return data
 
 
+def _group_map(raw, label):
+    if raw in (None, {}):
+        return {}
+    if not isinstance(raw, dict):
+        raise _Refused(f"{label} must be a list of players and groups")
+    if any(g not in GROUPS for g in raw.values()):
+        raise _Refused("That isn't one of the five groups")
+    return raw
+
+
+def _set_usual(usual, users, admin):
+    """Change players' usual (permanent) group. Caller has validated both."""
+    changed = {u: g for u, g in usual.items() if users[u].get("auction_category") != g}
+    if changed:
+        mongo.db.users.bulk_write([UpdateOne({"_id": ObjectId(u)}, {"$set": {"auction_category": g}}) for u, g in changed.items()])
+        log_action(admin["_id"], "usual_group_bulk", "user", None,
+                   old_value={u: users[u].get("auction_category") for u in changed}, new_value=changed)
+
+
 def _id_list(raw, label):
     if not isinstance(raw, list) or not all(isinstance(x, str) and ObjectId.is_valid(x) for x in raw):
         raise _Refused(f"{label} must be a list of people")
@@ -104,6 +123,7 @@ def get_playing(slot_id):
         "captains": captains,
         "people": [{
             "id": uid, "name": u["name"], "team_code": u["team_code"], "category": effective_category(u, plan),
+            "home": u.get("auction_category") if u.get("auction_category") in GROUPS else None,
             "answer": answers.get(uid), "is_captain": uid in captain_ids,
         } for uid, u in _voters().items()],
     })
@@ -113,12 +133,16 @@ def get_playing(slot_id):
 @admin_required
 def save_playing(slot_id):
     """Body: {"changes": [{"user_id", "availability": "available" |
-    "not_available" | null}]} — null clears the answer. Only what the admin
+    "not_available" | null}], "groups"?: {user_id: group}, "usual"?: {user_id:
+    group}} — null clears the answer. `groups` is for this match only, `usual`
+    is for good; both only for people who are playing. Only what the admin
     changed is sent, so a player voting at the same moment isn't overwritten."""
     slot, window = _match(slot_id)
     _refuse_if_auction(window)
-    changes = _body().get("changes")
-    if not isinstance(changes, list) or not changes:
+    data = _body()
+    changes = data.get("changes") or []
+    groups, usual = _group_map(data.get("groups"), "groups"), _group_map(data.get("usual"), "usual")
+    if not isinstance(changes, list) or not (changes or groups or usual):
         raise _Refused("Nothing to save")
     voters, answers = _voters(), _answers(slot_id, window)
     captain_ids = {c["id"] for c in captains_for(slot, window)}
@@ -133,6 +157,9 @@ def save_playing(slot_id):
         if answer == "available" and uid in captain_ids:
             raise _Refused(f"{voters[uid]['name']} is a captain in this match, so isn't marked as a player")
         wanted[uid] = answer
+    for uid in {**groups, **usual}:
+        if uid not in voters or wanted.get(uid, answers.get(uid)) != "available" or uid in captain_ids:
+            raise _Refused("Only players who are playing can be given a group — reload and try again", 409)
 
     admin, now, wid = get_current_user(), utcnow(), str(window["_id"])
     ops, overrides = [], []
@@ -154,7 +181,22 @@ def save_playing(slot_id):
         log_action(admin["_id"], "vote_override_bulk", "vote", slot_id,
                    old_value={o["target_user_id"]: o["old_availability"] for o in overrides},
                    new_value={o["target_user_id"]: o["new_availability"] for o in overrides})
-    return jsonify({"message": f"Saved {len(ops)} change{'' if len(ops) == 1 else 's'}", "changed": len(ops)})
+    _set_usual(usual, voters, admin)
+    # One field per player, so another admin's changes aren't overwritten. A
+    # move back to their usual group is simply no move.
+    home = {u: usual.get(u, voters[u].get("auction_category")) for u in {**groups, **usual}}
+    moved = {u: groups[u] for u in groups if u not in usual and groups[u] != home[u]}
+    update = {}
+    if moved:
+        update["$set"] = {f"auction_plan.moves.{u}": g for u, g in moved.items()}
+    if set(home) - set(moved):
+        update["$unset"] = {f"auction_plan.moves.{u}": "" for u in set(home) - set(moved)}
+    if update:
+        before = plan_for(window)["moves"]
+        mongo.db.voting_windows.update_one({"_id": window["_id"]}, update)
+        log_action(admin["_id"], "auction_plan", "voting_window", wid, old_value={u: before.get(u) for u in home}, new_value=moved)
+    total = len(ops) + len(home)
+    return jsonify({"message": f"Saved {total} change{'' if total == 1 else 's'}", "changed": len(ops)})
 
 
 # ── Groups for this match (odd / even) ───────────────────────────────────────
@@ -221,23 +263,21 @@ def get_pool(slot_id):
 @match_day_bp.route("/admin/match/<slot_id>/pool", methods=["PUT"])
 @admin_required
 def save_pool(slot_id):
-    """Body: {"moves": {user_id: group}, "sit_out": [user_id]} — this match
-    only. {} puts everyone back in their usual group."""
+    """Body: {"moves": {user_id: group}, "sit_out": [user_id], "usual"?:
+    {user_id: group}} — moves and sit_out are this match only ({} puts everyone
+    back in their usual group); usual changes it for good."""
     slot, window = _match(slot_id)
     _refuse_if_auction(window)
     data = _body()
-    moves, sit_out = data.get("moves") or {}, _id_list(data.get("sit_out") or [], "sit_out")
-    if not isinstance(moves, dict):
-        raise _Refused("moves must be a list of players and groups")
+    moves, sit_out = _group_map(data.get("moves"), "moves"), _id_list(data.get("sit_out") or [], "sit_out")
+    usual = _group_map(data.get("usual"), "usual")
     captains, users, _ = _pool(slot_id, slot, window, plan_for(window))
-    for uid, group in moves.items():
-        if group not in GROUPS:
-            raise _Refused("That isn't one of the five groups")
-        if uid not in users:
-            raise _Refused("Someone here is no longer playing — reload and try again", 409)
-    if any(uid not in users for uid in sit_out):
+    if any(uid not in users for uid in [*moves, *usual, *sit_out]):
         raise _Refused("Someone here is no longer playing — reload and try again", 409)
-    plan = {"moves": {u: g for u, g in moves.items() if users[u].get("auction_category") != g}, "sit_out": sit_out}
+    _set_usual(usual, users, get_current_user())
+    for u, g in usual.items():
+        users[u]["auction_category"] = g
+    plan = {"moves": {u: g for u, g in moves.items() if u not in usual and users[u].get("auction_category") != g}, "sit_out": sit_out}
     before = plan_for(window)
     plan["captains"] = before["captains"]
     mongo.db.voting_windows.update_one({"_id": window["_id"]}, {"$set": {"auction_plan": plan}})

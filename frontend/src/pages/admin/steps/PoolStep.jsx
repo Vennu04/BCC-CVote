@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import toast from "react-hot-toast";
 import api from "../../../utils/api";
 import CaptainPicker from "../../../components/CaptainPicker";
+import GroupBoard from "../../../components/GroupBoard";
 import CategoryTag from "../../../components/CategoryTag";
 import { LoadingState } from "../../../components/LoadingState";
 import { Shell, Question, Big, BigLink, Card } from "../../../components/Guided";
@@ -12,13 +13,12 @@ import { AlertTriangle, Check, Wand2 } from "lucide-react";
 const whereTo = (to) => (to === "sit_out" ? "sits out" : groupName(to));
 
 // Step 5: the groups for THIS match. One tap suggests the fewest changes that
-// make every group even; any player can also be tapped. Nothing here changes
-// a player's usual group.
+// make every group even; or use the group dropdowns, for one player or several.
+// A player's usual group only changes if the admin asks for that.
 export default function PoolStep({ match, reload }) {
   const [board, setBoard] = useState(null);
   const [error, setError] = useState(null);
   const [suggestion, setSuggestion] = useState(null);
-  const [tapped, setTapped] = useState(null);
   const [picking, setPicking] = useState(null); // null | { chosen: [] }
   const [busy, setBusy] = useState(false);
   const url = `/admin/match/${match.slot_id}/pool`;
@@ -31,12 +31,12 @@ export default function PoolStep({ match, reload }) {
     setBusy(true);
     try {
       const res = await call();
-      setBoard(res.data); setSuggestion(null); setTapped(null);
+      setBoard(res.data); setSuggestion(null);
       if (message) toast.success(message);
       reload();
     } catch (err) {
       toast.error(err.response?.data?.error || "Couldn't save");
-      if (err.response?.status === 409) { setSuggestion(null); setTapped(null); load(); }
+      if (err.response?.status === 409) { setSuggestion(null); load(); }
     } finally {
       setBusy(false);
     }
@@ -52,13 +52,16 @@ export default function PoolStep({ match, reload }) {
       setBusy(false);
     }
   };
-  const place = (player, to) => {
+  const who = (ids) => (ids.length === 1 ? board.players.find((p) => p.id === ids[0])?.name : `${ids.length} players`);
+  // ids -> a group, "sit_out" or "usual" (back to their usual group).
+  const place = (ids, to, forGood = false) => {
     const moves = { ...board.plan.moves };
-    delete moves[player.id];
-    const sit_out = board.plan.sit_out.filter((id) => id !== player.id);
-    if (to === "sit_out") sit_out.push(player.id);
-    else if (to !== player.home) moves[player.id] = to;
-    savePlan({ moves, sit_out }, `${player.name}: ${whereTo(to)}`);
+    ids.forEach((id) => { delete moves[id]; });
+    const sit_out = board.plan.sit_out.filter((id) => !ids.includes(id));
+    if (to === "sit_out") sit_out.push(...ids);
+    else if (to !== "usual") ids.forEach((id) => { moves[id] = to; });
+    const usual = forGood ? Object.fromEntries(ids.map((id) => [id, to])) : {};
+    return run(() => api.put(url, { moves, sit_out, usual }), `${who(ids)}: ${to === "usual" ? "usual group" : whereTo(to)}`);
   };
   const pickCaptain = (person) => {
     const chosen = [...picking.chosen, person.id];
@@ -71,14 +74,8 @@ export default function PoolStep({ match, reload }) {
   if (!board) return <Shell stepKey="odd" match={match}><LoadingState /></Shell>;
   const needsFix = board.odd_groups.length > 0 || board.missing.length > 0;
   const changed = Object.keys(board.plan.moves).length + board.plan.sit_out.length;
-  const inGroup = (g) => board.players.filter((p) => !p.sitting_out && p.group === g).sort((a, b) => a.name.localeCompare(b.name));
+  const inMatch = board.players.filter((p) => !p.sitting_out);
   const out = board.players.filter((p) => p.sitting_out);
-  const Chip = ({ p }) => (
-    <button type="button" disabled={busy || board.locked} onClick={() => setTapped(p)}
-      className={`min-h-[44px] px-3 rounded-xl font-bold text-left ${p.home !== p.group ? "bg-[#fff3d1] text-[#7a4f00]" : "bg-gray-100 text-brand-ink"}`}>
-      {p.name}{p.home !== p.group && <span className="block text-xs font-semibold">{p.home ? `usually ${groupName(p.home)}` : "no usual group"}</span>}
-    </button>
-  );
 
   return (
     <Shell stepKey="odd" match={match}>
@@ -125,47 +122,20 @@ export default function PoolStep({ match, reload }) {
         </Card>
       )}
 
-      <p className="text-sm text-brand-muted mt-4 mb-2">Tap any player to move them or sit them out.</p>
-      {board.missing.length > 0 && (
-        <Card className="ring-2 ring-amber-200">
-          <h3 className="font-black text-brand-ink mb-2">No group yet</h3>
-          <div className="flex flex-wrap gap-2">{board.players.filter((p) => board.missing.includes(p.id)).map((p) => <Chip key={p.id} p={p} />)}</div>
-        </Card>
-      )}
-      {CATEGORY_ORDER.map((g) => inGroup(g).length > 0 && (
-        <Card key={g}>
-          <h3 className="flex items-center gap-2 font-black text-brand-ink mb-2"><CategoryTag category={g} /> {groupName(g)} · {board.counts[g]}</h3>
-          <div className="flex flex-wrap gap-2">{inGroup(g).map((p) => <Chip key={p.id} p={p} />)}</div>
-        </Card>
-      ))}
+      <p className="text-sm text-brand-muted mt-4 mb-2">Use the dropdown to change one player, or tick several and change them together.</p>
+      <GroupBoard players={inMatch} disabled={busy || board.locked} onMove={place} onExtra={place}
+        extra={[["sit_out", "Sits out this match"], ["usual", "Back to usual group"]]} />
       {out.length > 0 && (
         <Card>
           <h3 className="font-black text-brand-ink mb-2">Sitting out this match · {out.length}</h3>
           <div className="flex flex-wrap gap-2">
-            {out.map((p) => <button key={p.id} type="button" disabled={busy || board.locked} onClick={() => setTapped(p)} className="min-h-[44px] px-3 rounded-xl bg-gray-100 text-brand-muted font-bold line-through">{p.name}</button>)}
+            {out.map((p) => <button key={p.id} type="button" disabled={busy || board.locked} onClick={() => place([p.id], "usual")} className="min-h-[44px] px-3 rounded-xl bg-gray-100 text-brand-ink font-bold">{p.name} <span className="text-brand-muted font-semibold">· bring back</span></button>)}
           </div>
         </Card>
       )}
       {changed > 0 && !board.locked && <Big kind="white" disabled={busy} onClick={() => savePlan({ moves: {}, sit_out: [] }, "Everyone is back in their usual group")}>Put everyone back ({changed})</Big>}
       <BigLink to={`/manage?slot=${match.slot_id}`} kind={needsFix ? "white" : "green"}>{needsFix ? "Back to This week" : "Done"}</BigLink>
 
-      {tapped && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center" onClick={() => setTapped(null)}>
-          <div className="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl p-5" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={`Move ${tapped.name}`}>
-            <h3 className="text-xl font-black text-brand-ink">{tapped.name}</h3>
-            <p className="text-sm text-brand-muted mb-3">For this match only. {tapped.home ? `Usually ${groupName(tapped.home)}.` : "No usual group yet."}</p>
-            <div className="grid grid-cols-2 gap-2">
-              {CATEGORY_ORDER.map((g) => {
-                const here = !tapped.sitting_out && tapped.group === g;
-                return <button key={g} type="button" disabled={busy || here} onClick={() => place(tapped, g)}
-                  className={`min-h-[56px] rounded-2xl border-2 font-bold ${here ? "border-pitch-600 bg-pitch-50" : "border-gray-200"}`}>{groupName(g)} <span className="text-brand-muted">({board.counts[g]})</span></button>;
-              })}
-              <button type="button" disabled={busy || tapped.sitting_out} onClick={() => place(tapped, "sit_out")} className="min-h-[56px] rounded-2xl border-2 border-[#f3c4bf] text-[#a1251b] font-bold disabled:opacity-50">Sits out</button>
-            </div>
-            <Big kind="white" onClick={() => setTapped(null)}>Cancel</Big>
-          </div>
-        </div>
-      )}
       {picking && <CaptainPicker key={picking.chosen.length} excludeId={picking.chosen[0]} onPick={pickCaptain} onCancel={() => setPicking(null)} />}
     </Shell>
   );

@@ -55,7 +55,7 @@ export function computeSteps(match, { shared = false } = {}) {
     odd: {
       done: closed && odd.length === 0,
       detail: odd.length ? `${odd.map(groupName).join(", ")} ${odd.length > 1 ? "are" : "is"} odd` : "All groups even",
-      lock: closed ? null : "Close voting first",
+      lock: match.voting?.state === "scheduled" ? "Voting hasn't opened yet" : null,
     },
     start: {
       done: auction === "completed",

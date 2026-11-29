@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import toast from "react-hot-toast";
 import api from "../../../utils/api";
-import CheckboxList from "../../../components/CheckboxList";
+import GroupBoard from "../../../components/GroupBoard";
+import PlayerDropdown from "../../../components/PlayerDropdown";
 import CategoryTag from "../../../components/CategoryTag";
 import { LoadingState } from "../../../components/LoadingState";
 import { Shell, Question, Big, BigLink, Card } from "../../../components/Guided";
@@ -10,15 +11,16 @@ import { groupName } from "../../../utils/week";
 import { matchNames } from "../../../utils/nameMatch";
 import { ClipboardPaste, UserPlus, X } from "lucide-react";
 
-const VIEWS = [["all", "Everyone"], ["available", "In"], ["none", "No answer"], ["not_available", "Out"]];
+const VIEWS = [["available", "In"], ["none", "No answer"], ["not_available", "Out"]];
 
-// Step 2: one tick list for the whole squad. Only the admin's own changes are
-// kept in `draft` (id -> answer), so votes arriving meanwhile still show.
+// Step 2: pick players from the dropdown, set groups on the rows below, save
+// once. Only the admin's own changes are kept (`draft` id -> answer, `groups`
+// id -> {to, usual}), so votes arriving meanwhile still show.
 export default function PlayingStep({ match, reload }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [draft, setDraft] = useState({});
-  const [view, setView] = useState("all");
+  const [groups, setGroups] = useState({});
   const [panel, setPanel] = useState(null); // null | "paste" | "new"
   const [saving, setSaving] = useState(false);
   const url = `/admin/match/${match.slot_id}/playing`;
@@ -30,17 +32,25 @@ export default function PlayingStep({ match, reload }) {
   const people = useMemo(() => (data?.people || []).filter((p) => !p.is_captain), [data]);
   const answerOf = useCallback((p) => (p.id in draft ? draft[p.id] : p.answer), [draft]);
   const changes = people.filter((p) => p.id in draft && draft[p.id] !== p.answer);
+  // What each player's group will be once saved.
+  const groupOf = (p) => groups[p.id]?.to || p.category || null;
+  const regrouped = people.filter((p) => groups[p.id] && answerOf(p) === "available" && (groups[p.id].usual ? p.home !== groups[p.id].to : p.category !== groups[p.id].to));
+  const unsaved = changes.length + regrouped.filter((p) => !changes.includes(p)).length;
+  const move = (ids, to, usual) => setGroups((g) => ({ ...g, ...Object.fromEntries(ids.map((id) => [id, { to, usual }])) }));
+  const moveExtra = (ids, what) => {
+    if (what === "usual") return setGroups((g) => ({ ...g, ...Object.fromEntries(ids.map((id) => [id, { to: people.find((p) => p.id === id)?.home, usual: false }]).filter(([, v]) => v.to)) }));
+    return setDraft((d) => ({ ...d, ...Object.fromEntries(ids.map((id) => [id, what === "out" ? "not_available" : null])) }));
+  };
   const setAnswer = (id, answer) => setDraft((d) => ({ ...d, [id]: answer }));
   useEffect(() => {
-    if (!changes.length) return undefined;
+    if (!unsaved) return undefined;
     const warn = (e) => { e.preventDefault(); e.returnValue = ""; };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [changes.length]);
+  }, [unsaved]);
 
   const inPool = people.filter((p) => answerOf(p) === "available");
-  const items = people.filter((p) => view === "all" || (answerOf(p) || "none") === view)
-    .map((p) => ({ ...p, note: p.category ? groupName(p.category) : "No group yet" }));
+  const items = people.map((p) => ({ ...p, category: groupOf(p), note: groupOf(p) ? groupName(groupOf(p)) : "No group yet" }));
   const selected = useMemo(() => new Set(people.filter((p) => answerOf(p) === "available").map((p) => p.id)), [people, answerOf]);
   const onTicks = (next) => setDraft((d) => {
     const out = { ...d };
@@ -55,9 +65,10 @@ export default function PlayingStep({ match, reload }) {
   const save = async () => {
     setSaving(true);
     try {
-      const res = await api.put(url, { changes: changes.map((p) => ({ user_id: p.id, availability: draft[p.id] })) });
+      const pick = (forGood) => Object.fromEntries(regrouped.filter((p) => groups[p.id].usual === forGood).map((p) => [p.id, groups[p.id].to]));
+      const res = await api.put(url, { changes: changes.map((p) => ({ user_id: p.id, availability: draft[p.id] })), groups: pick(false), usual: pick(true) });
       toast.success(res.data.message);
-      setDraft({});
+      setDraft({}); setGroups({});
       await load(); reload();
     } catch (err) {
       toast.error(err.response?.data?.error || "Couldn't save — your ticks are still here, try again");
@@ -72,19 +83,19 @@ export default function PlayingStep({ match, reload }) {
 
   return (
     <Shell stepKey="votes" match={match}>
-      <Question hint={locked ? "The auction has been created, so this list can't change." : "Tick everyone who's playing, then Save once. Players' own votes show up here by themselves."}>Who's playing?</Question>
+      <Question hint={locked ? "The auction has been created, so this list can't change." : "Pick the players, fix any odd group, then Save once."}>Who's playing?</Question>
       {data.captains.length > 0 && (
         <p className="text-sm text-brand-muted mb-3">Captains (not ticked here): <b className="text-brand-ink">{data.captains.map((c) => c.name).join(" and ")}</b></p>
       )}
 
-      <div className="flex flex-wrap gap-1.5 mb-3" aria-label="Players in each group">
-        {[...CATEGORY_ORDER, null].map((cat) => {
-          const n = inPool.filter((p) => (p.category || null) === cat).length;
-          if (!n) return null;
-          return <span key={cat || "none"} className="inline-flex items-center gap-1.5 bg-white rounded-full shadow-soft px-2.5 py-1 text-sm font-extrabold">
-            <CategoryTag category={cat} /> {n}{(n % 2 === 1 || !cat) && <span className="text-[#7a4f00]">{cat ? "odd" : "no group"}</span>}
-          </span>;
-        })}
+      <div className="mb-3">
+        <PlayerDropdown label={`Pick players · ${inPool.length} in`} people={items} selected={selected} onChange={onTicks} disabled={saving || locked}
+          views={VIEWS} viewOf={(p) => answerOf(p) || "none"}
+          renderExtra={(p) => {
+            const out = answerOf(p) === "not_available";
+            return <button type="button" aria-pressed={out} onClick={() => setAnswer(p.id, out ? null : "not_available")}
+              className={`min-h-[44px] px-3 rounded-xl font-bold ${out ? "bg-[#fce8e6] text-[#a1251b]" : "bg-gray-100 text-brand-muted"}`}>Out</button>;
+          }} />
       </div>
 
       {!locked && (
@@ -96,26 +107,29 @@ export default function PlayingStep({ match, reload }) {
       {panel === "paste" && <PasteList people={people} onFound={(list) => setDraft((d) => ({ ...d, ...Object.fromEntries(list.map((p) => [p.id, "available"])) }))} onClose={() => setPanel(null)} />}
       {panel === "new" && <NewPlayer onClose={() => setPanel(null)} onAdded={async (p) => { await load(); setAnswer(p.id, "available"); }} />}
 
-      <div className="flex gap-2 mb-3 overflow-x-auto" role="group" aria-label="Show">
-        {VIEWS.map(([key, label]) => {
-          const n = key === "all" ? people.length : people.filter((p) => (answerOf(p) || "none") === key).length;
-          return <button key={key} type="button" aria-pressed={view === key} onClick={() => setView(key)}
-            className={`flex-1 min-w-[5rem] min-h-[44px] px-2 rounded-xl font-bold text-sm ${view === key ? "bg-brand-navy text-white" : "bg-white text-gray-700 shadow-soft"}`}>{label} {n}</button>;
+      <div className="flex flex-wrap gap-1.5 mb-3" aria-label="Players in each group" aria-live="polite">
+        {[...CATEGORY_ORDER, null].map((cat) => {
+          const n = inPool.filter((p) => groupOf(p) === cat).length;
+          if (!n) return null;
+          return <span key={cat || "none"} className="inline-flex items-center gap-1.5 bg-white rounded-full shadow-soft px-2.5 py-1 text-sm font-extrabold">
+            <CategoryTag category={cat} /> {n} <span className={n % 2 || !cat ? "text-[#7a4f00]" : "text-pitch-700"}>{!cat ? "no group" : n % 2 ? "odd" : "even"}</span>
+          </span>;
         })}
       </div>
+      {inPool.length === 0 ? <Card><p className="text-brand-muted">Nobody yet — use Pick players above.</p></Card>
+        : <GroupBoard players={inPool.map((p) => ({ id: p.id, name: p.name, group: groupOf(p), home: p.home }))} disabled={saving || locked}
+            onMove={move} onExtra={moveExtra} extra={[["usual", "Back to usual group"], ["out", "Not playing (Out)"], ["remove", "Remove from this match"]]} />}
 
-      <CheckboxList items={items} selected={selected} onChange={onTicks} countLabel="in" disabled={saving || locked}
-        renderExtra={(p) => {
-          const out = answerOf(p) === "not_available";
-          return <button type="button" disabled={saving || locked} aria-pressed={out} onClick={() => setAnswer(p.id, out ? null : "not_available")}
-            className={`min-h-[44px] px-3 rounded-xl font-bold ${out ? "bg-[#fce8e6] text-[#a1251b]" : "bg-gray-100 text-brand-muted"}`}>Out</button>;
-        }} />
-
-      {!locked && changes.length > 0 ? (
+      {!locked && unsaved > 0 ? (
         <div className="sticky bottom-20 lg:bottom-4 z-10">
-          <Big onClick={save} disabled={saving}>{saving ? "Saving…" : `Save ${changes.length} change${changes.length > 1 ? "s" : ""} · ${inPool.length} in`}</Big>
+          <Big onClick={save} disabled={saving}>{saving ? "Saving…" : `Save ${unsaved} change${unsaved > 1 ? "s" : ""} · ${inPool.length} in`}</Big>
         </div>
-      ) : <BigLink to={`/manage?slot=${match.slot_id}`}>Done</BigLink>}
+      ) : (
+        <>
+          {!locked && inPool.length > 0 && <BigLink to={`/manage/step/odd?slot=${match.slot_id}`}>Next: make groups even</BigLink>}
+          <BigLink to={`/manage?slot=${match.slot_id}`} kind="white">Back to This week</BigLink>
+        </>
+      )}
     </Shell>
   );
 }

@@ -307,3 +307,48 @@ def test_add_player_with_group_and_automatic_code(client, admin_headers):
     assert add(name="Mahesh R", auto_code=True).get_json()["player"]["team_code"] == "MAHES2"
     assert add(name="X", auto_code=True, auction_category="bad").status_code == 400
     assert add(name="No Code").status_code == 400  # unchanged for existing screens
+
+
+# ── picking players and groups in one save ──
+
+def test_tick_players_and_set_their_groups_in_one_save(client, admin_headers, people, make_slot_and_window):
+    slot, _ = make_slot_and_window()  # voting still open
+    men = people([(P, 5), (C, 1)])
+    u = ids(men)
+    put = lambda body: client.put(f"/api/admin/match/{slot}/playing", headers=admin_headers, json=body)
+    assert put({"changes": [{"user_id": i, "availability": "available"} for i in u], "groups": {u[0]: C}, "usual": {u[1]: PB}}).status_code == 200
+    board = client.get(f"/api/admin/match/{slot}/pool", headers=admin_headers).get_json()
+    assert board["counts"] == {EPA: 0, EPB: 0, P: 3, PB: 1, C: 2} and board["plan"]["moves"] == {u[0]: C}
+    cat = lambda i: mongo.db.users.find_one({"_id": men[i]["_id"]})["auction_category"]
+    assert cat(0) == P and cat(1) == PB  # this match only / for good
+    # groups alone can be saved; moving back to the usual group is no move at all
+    assert put({"groups": {u[0]: P, u[2]: C}}).status_code == 200
+    assert client.get(f"/api/admin/match/{slot}/pool", headers=admin_headers).get_json()["plan"]["moves"] == {u[2]: C}
+    assert put({"usual": {u[2]: EPA}}).status_code == 200  # a permanent change replaces this match's move
+    assert client.get(f"/api/admin/match/{slot}/pool", headers=admin_headers).get_json()["plan"]["moves"] == {}
+    people_now = {p["id"]: p for p in client.get(f"/api/admin/match/{slot}/playing", headers=admin_headers).get_json()["people"]}
+    assert people_now[u[2]]["home"] == people_now[u[2]]["category"] == EPA
+
+
+def test_groups_are_refused_for_people_not_playing_and_nothing_is_saved(client, admin_headers, people, make_slot_and_window):
+    slot, _ = make_slot_and_window()
+    men = people([(P, 2)])
+    u = ids(men)
+    put = lambda body: client.put(f"/api/admin/match/{slot}/playing", headers=admin_headers, json=body).status_code
+    assert put({"changes": [{"user_id": u[0], "availability": "available"}], "groups": {u[1]: C}}) == 409
+    assert put({"groups": {u[0]: C}}) == 409 and put({"usual": {u[0]: C}}) == 409
+    assert put({"changes": [{"user_id": u[0], "availability": "available"}], "groups": {u[0]: "x"}}) == 400
+    assert put({"groups": "x"}) == 400 and put({"usual": []}) == 400 and put({}) == 400
+    assert mongo.db.votes.count_documents({}) == 0 and mongo.db.users.find_one({"_id": men[0]["_id"]})["auction_category"] == P
+
+
+def test_pool_screen_can_change_the_usual_group_of_several(client, admin_headers, people, make_slot_and_window):
+    slot, _ = make_slot_and_window()
+    men = people([(P, 4)])
+    u = ids(men)
+    mark_in(client, admin_headers, slot, men)
+    r = client.put(f"/api/admin/match/{slot}/pool", headers=admin_headers,
+                   json={"moves": {u[0]: C, u[2]: PB}, "sit_out": [], "usual": {u[0]: C, u[1]: C}}).get_json()
+    assert r["plan"]["moves"] == {u[2]: PB} and r["counts"][C] == 2 and r["counts"][PB] == 1
+    assert [x["auction_category"] for x in mongo.db.users.find({"role": "player"}).sort("team_code", 1)] == [C, C, P, P]
+    assert client.put(f"/api/admin/match/{slot}/pool", headers=admin_headers, json={"usual": {"f" * 24: C}}).status_code == 409

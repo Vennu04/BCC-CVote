@@ -15,7 +15,7 @@ describe("This week steps", () => {
     expect(s.votes).toBe("now");
     expect(s.close).toBe("open");
     expect(s.attend).toBe("locked");
-    expect(s.odd).toBe("locked");
+    expect(s.odd).toBe("open"); // groups can be fixed before voting closes
     expect(s.start).toBe("locked");
     expect(s.share).toBe("locked");
   });
