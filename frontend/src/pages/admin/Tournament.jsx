@@ -62,13 +62,18 @@ export default function AdminTournament() {
   };
 
   useEffect(fetchData, []);
-  useEffect(() => { api.get("/admin/captains").then((r) => setCaptains(r.data || [])).catch(() => {}); }, []);
+  useEffect(() => { api.get("/admin/players").then((r) => setCaptains((r.data || []).filter((p) => p.role === "captain" || p.role === "player"))).catch(() => {}); }, []);
 
   // The team's captain is picked here once; matches, auctions and This week
   // all follow it (and follow renames of the team or the captain).
   const handleSetCaptain = async (team, captainId) => {
+    const person = captains.find((c) => c.id === captainId);
     setSavingTeam(team.id);
     try {
+      if (person?.role === "player") {
+        await api.put(`/admin/players/${person.id}`, { role: "captain" });
+        setCaptains((list) => list.map((c) => (c.id === person.id ? { ...c, role: "captain" } : c)));
+      }
       await api.put(`/admin/tournament/teams/${team.id}`, { captain_id: captainId || null });
       const who = captains.find((c) => c.id === captainId)?.name;
       toast.success(who ? `${who} is now captain of ${team.name}` : `Captain cleared for ${team.name}`);
@@ -315,7 +320,10 @@ export default function AdminTournament() {
                     onChange={(e) => handleSetCaptain(t, e.target.value)}
                   >
                     <option value="">Pick captain…</option>
-                    {captains.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                    {captains.filter((c) => c.role === "captain").map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                    <optgroup label="Make a player captain">
+                      {captains.filter((c) => c.role === "player").map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                    </optgroup>
                   </select>
                   <button
                     type="button"

@@ -1,17 +1,16 @@
 import { CATEGORIES } from "./categories";
 // "This week" checklist — the 7 guided steps an admin walks through for one
-// match, worked out from /admin/overview plus two things only this browser
-// knows (who sits out of an odd category, and whether the teams were already
-// copied for WhatsApp). Pure functions so the rules are unit-tested.
+// match, worked out from /admin/overview plus one thing only this browser
+// knows (whether the teams were already copied for WhatsApp). Pure functions so the rules are unit-tested.
 
 export const STEP_KEYS = ["setup", "votes", "close", "attend", "odd", "start", "share"];
 
 export const STEP_TITLES = {
   setup: "Set up the match",
-  votes: "Watch the votes",
+  votes: "Who's playing",
   close: "Close voting",
-  attend: "Credit attendance",
-  odd: "Fix odd numbers",
+  attend: "Mark attendance",
+  odd: "Make groups even",
   start: "Start the auction",
   share: "Share the teams",
 };
@@ -19,31 +18,22 @@ export const STEP_TITLES = {
 export const groupName = (g) => CATEGORIES[g]?.name || g;
 
 // Per-browser memory, keyed by match.
-const sitOutKey = (slotId) => `bcc_sitouts_${slotId}`;
 const sharedKey = (slotId) => `bcc_teams_shared_${slotId}`;
 const read = (k, fallback) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : fallback; } catch { return fallback; } };
 const write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode: step just won't remember */ } };
 
-export const getSitOuts = (slotId) => read(sitOutKey(slotId), {});
-export const setSitOut = (slotId, group, userId) => write(sitOutKey(slotId), { ...getSitOuts(slotId), [group]: userId });
-export const clearSitOut = (slotId, group) => { const s = getSitOuts(slotId); delete s[group]; write(sitOutKey(slotId), s); };
 export const wasShared = (slotId) => read(sharedKey(slotId), false) === true;
 export const markShared = (slotId) => write(sharedKey(slotId), true);
-
-// Odd categories that still have nobody chosen to sit out.
-export function unresolvedOdd(match, sitOuts = {}) {
-  return (match?.odd_groups || []).filter((g) => !sitOuts[g]);
-}
 
 // Voting state helpers from /admin/overview's match.voting.state.
 const votingClosed = (m) => m.voting?.state === "closed" || !!m.auction;
 
-export function computeSteps(match, { sitOuts = {}, shared = false } = {}) {
+export function computeSteps(match, { shared = false } = {}) {
   const c = match.counts || {};
   const auction = match.auction?.status || null;
   const closed = votingClosed(match);
-  const odd = unresolvedOdd(match, sitOuts);
-  const credited = auction === "completed" || (c.available > 0 && match.attendance_credited >= c.available);
+  const odd = match.odd_groups || [];
+  const credited = auction === "completed" || match.attendance_saved || (c.available > 0 && match.attendance_credited >= c.available);
 
   const steps = {
     setup: { done: true, detail: `${match.label} · ${match.kickoff || ""}`.trim() },
@@ -59,7 +49,7 @@ export function computeSteps(match, { sitOuts = {}, shared = false } = {}) {
     },
     attend: {
       done: credited,
-      detail: credited ? `${match.attendance_credited} players credited` : `+1 for the ${c.available ?? 0} who are playing`,
+      detail: credited ? `${match.attendance_credited} players credited` : `Tick who turned up · ${c.available ?? 0} playing`,
       lock: closed ? null : "Close voting first",
     },
     odd: {
@@ -70,7 +60,7 @@ export function computeSteps(match, { sitOuts = {}, shared = false } = {}) {
     start: {
       done: auction === "completed",
       detail: { null: "Pick captains, share the player list, start", pending: "Waiting for the captains · player list ready", active: "The auction is live", completed: "Auction finished" }[auction],
-      lock: !closed ? "Close voting first" : odd.length ? "Fix odd numbers first" : null,
+      lock: !closed ? "Close voting first" : odd.length ? "Make the groups even first" : null,
     },
     share: {
       done: auction === "completed" && shared,

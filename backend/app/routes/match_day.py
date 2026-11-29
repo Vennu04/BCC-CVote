@@ -345,8 +345,10 @@ def _attendance_view(slot, window):
         roster = set(team_of)
     else:
         captain_ids = {c["id"] for c in captains_for(slot, window)}
-        roster = {u for u, a in _answers(sid, window).items() if a == "available"} | captain_ids
-    roster |= credited
+        roster = {u for u, a in _answers(sid, window).items() if a == "available"}
+    # Match captains aren't part of attendance, so "Select all" must not tick
+    # them; an admin can still add one by name.
+    roster = (roster - captain_ids) | credited
     return {
         "window_id": wid, "label": _match_label(slot), "date": _match_date(slot, window),
         "saved": bool(window.get("attendance_saved_at")), "teams": teams,

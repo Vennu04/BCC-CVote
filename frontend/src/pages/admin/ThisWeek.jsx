@@ -7,11 +7,11 @@ import ManageHeader from "../../components/ManageHeader";
 import DateRequestsCard from "../../components/DateRequestsCard";
 import { LoadingState } from "../../components/LoadingState";
 import { shortDay } from "../../utils/formatDate";
-import { STEP_KEYS, activeMatches, computeSteps, defaultMatch, getSitOuts, wasShared } from "../../utils/week";
+import { STEP_KEYS, activeMatches, computeSteps, defaultMatch, wasShared } from "../../utils/week";
 import { Check, ChevronRight, Lock, Plus, RefreshCw, Wrench } from "lucide-react";
 
 const POLL_MS = 15000;
-const extrasFor = (slotId) => ({ sitOuts: getSitOuts(slotId), shared: wasShared(slotId) });
+const extrasFor = (slotId) => ({ shared: wasShared(slotId) });
 
 // Manage › This week — the Control Centre as a checklist. Each match walks
 // the same 7 steps; the next one lights up, finished ones turn green, and a

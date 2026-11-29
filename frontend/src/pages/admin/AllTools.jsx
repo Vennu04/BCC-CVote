@@ -16,7 +16,7 @@ const TOOLS = [
   { to: "/manage/matches/windows", icon: Vote, title: "Voting times", text: "Open, close early or cancel a match" },
   { to: "/manage/matches/windows#extra", icon: PlusCircle, title: "Extra match", text: "A match on any date — rain day, holiday" },
   { to: "/manage/players/people", icon: Users, title: "People", text: "Groups, passwords, stats, add or remove" },
-  { to: "/manage/players/attendance", icon: ClipboardCheck, title: "Attendance", text: "Ranking and the knockout list" },
+  { to: "/manage/players/attendance", icon: ClipboardCheck, title: "Attendance", text: "Tick who turned up; ranking and knockout list" },
   { to: "/manage/auction/run", icon: Gavel, title: "Run an auction", text: "Set up, start, reopen or finish" },
   { to: "/manage/auction/run#practice", icon: FlaskConical, title: "Practice auction", text: "Rehearse with anyone" },
   { to: "/manage/tools/votes", icon: BarChart3, title: "Votes & insights", text: "Every voter × match, trends" },

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { STEP_KEYS, activeMatches, computeSteps, unresolvedOdd, defaultMatch } from "./week";
+import { STEP_KEYS, activeMatches, computeSteps, defaultMatch } from "./week";
 
 const base = {
   slot_id: "s1", label: "Hawks vs Royals", kickoff: "06:15 AM", is_weekend: true,
@@ -38,10 +38,11 @@ describe("This week steps", () => {
     expect(computeSteps(m).find((x) => x.key === "odd").detail).toBe("Power All-rounders is odd");
   });
 
-  it("choosing who sits out resolves the odd step", () => {
-    const m = { ...base, voting: { state: "closed" }, odd_groups: ["power"], attendance_credited: 20, duty: { lead_id: "a" } };
-    expect(unresolvedOdd(m, { power: "u9" })).toEqual([]);
-    const s = states(m, { sitOuts: { power: "u9" } });
+  it("even groups and saved attendance make starting the auction next", () => {
+    // Sit-outs and group moves are saved on the server, so odd_groups is already empty here.
+    const m = { ...base, voting: { state: "closed" }, odd_groups: [], attendance_saved: true };
+    const s = states(m);
+    expect(s.attend).toBe("done");
     expect(s.odd).toBe("done");
     expect(s.start).toBe("now");
   });

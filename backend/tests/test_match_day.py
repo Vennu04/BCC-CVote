@@ -241,8 +241,10 @@ def test_attendance_lists_each_captains_team_after_the_auction(client, admin_hea
         mongo.db.auction_players.update_one({"auction_id": aid, "user_id": str(v["_id"])}, {"$set": {"sold_to": str(owner["_id"])}})
     view = client.get("/api/admin/attendance/match", headers=admin_headers, query_string={"window_id": s["window_id"]}).get_json()
     teams = [p["team"] for p in view["people"]]
-    assert teams.count("a") == teams.count("b") == 11 and len(view["teams"]) == 2
-    assert sorted(p["name"] for p in view["people"] if p["is_captain"]) == ["Captain A", "Captain B"]
+    assert teams.count("a") == teams.count("b") == 10 and len(view["teams"]) == 2
+    # captains aren't on the tick list ("Select all" must skip them) but can be added
+    assert not any(p["is_captain"] for p in view["people"])
+    assert {"Captain A", "Captain B"} <= {o["name"] for o in view["others"]}
 
 
 def test_attendance_validation_and_match_list(client, admin_headers, people, make_slot_and_window):

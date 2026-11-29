@@ -32,6 +32,23 @@ Premier League 2026** tournament.
 
 ---
 
+
+## Running a match without help (admins)
+
+Everything is under **Manage › This week**, one step at a time:
+
+1. **New match** — pick a fixture, or *A match that isn't listed* to choose any two teams (create a team right there).
+2. **Who's playing** — tick everyone and Save once. *Paste a list* ticks names copied from WhatsApp (it asks when a name
+   isn't certain); *New player* adds someone with a group and a login.
+3. **Close voting.** Players can still be ticked afterwards, until the auction is created.
+4. **Mark attendance** — tick, Save. Reopen any match later in **All tools › Attendance** to correct it; nobody is counted twice.
+5. **Make groups even** — pick the captains, tap *Make it even for me*, check the suggestion, *Use this*. Or tap any player to
+   move them or sit them out. These changes are **for this match only**; a player's usual group never changes.
+6. **Start the auction**, then 7. **Share the teams.**
+
+Per-match groups, sit-outs and captains are stored as `auction_plan` on the match's voting window
+(`backend/app/services/auction_plan.py`), so no migration is needed and the next match starts clean.
+
 ## What it does
 
 1. **Weekend availability voting** — 4 fixed recurring slots (Sat/Sun Morning/Evening).

@@ -6,8 +6,9 @@ import ManageHeader from "../../components/ManageHeader";
 import { LoadingState, EmptyState } from "../../components/LoadingState";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import { useConfirm } from "../../hooks/useConfirm";
-import { matchLabel } from "../../utils/matchLabel";
-import { ClipboardCheck, Trophy, Plus, Search, ChevronDown, ChevronUp, UserCheck, AlertTriangle } from "lucide-react";
+import { formatDateDisplay } from "../../utils/formatDate";
+import AttendanceTaker from "../../components/AttendanceTaker";
+import { Trophy, Plus, Search, ChevronDown, ChevronUp, AlertTriangle } from "lucide-react";
 
 // Mirrors the same role-aware endpoint pattern used on Manage Players —
 // captains and players are both rows in this roster but live on two
@@ -35,16 +36,9 @@ export default function Attendance() {
   // accidental refresh or nav-away.
   const [savedSnapshot, setSavedSnapshot] = useState(null);
 
-  // Suggest Attendance from Votes — ties the "+1" credit to who actually
-  // voted available for a real match, instead of it being a blind click
-  // with no relationship to any match. Admin picks the slot explicitly
-  // (recurring slots don't carry their own per-occurrence history — see the
-  // backend comment on _attendance_suggest_candidates).
-  const [slots, setSlots] = useState([]);
-  const [suggestSlotId, setSuggestSlotId] = useState("");
-  const [suggestData, setSuggestData] = useState(null);
-  const [loadingSuggest, setLoadingSuggest] = useState(false);
-  const [applyingSuggest, setApplyingSuggest] = useState(false);
+  // Which match is being marked: the one in the address, else the newest.
+  const [matches, setMatches] = useState(null);
+  const [windowId, setWindowId] = useState("");
 
   const fetchAttendance = async () => {
     try {
@@ -62,54 +56,13 @@ export default function Attendance() {
     }
   };
 
-  const fetchSlots = async () => {
-    try {
-      const res = await api.get("/admin/window");
-      setSlots(res.data.windows || []);
-    } catch {
-      // Silent — the suggest panel just won't have a slot list this tick;
-      // doesn't block the rest of the page.
-    }
-  };
-
-  useEffect(() => { fetchAttendance(); fetchSlots(); }, []);
-
-  const fetchSuggestData = async (slotId) => {
-    setLoadingSuggest(true);
-    try {
-      const res = await api.get("/admin/attendance/suggest", { params: { slot_id: slotId } });
-      setSuggestData(res.data);
-    } catch {
-      toast.error("Failed to load suggested attendance");
-      setSuggestData(null);
-    } finally {
-      setLoadingSuggest(false);
-    }
-  };
-
   useEffect(() => {
-    if (!suggestSlotId) { setSuggestData(null); return; }
-    fetchSuggestData(suggestSlotId);
-  }, [suggestSlotId]);
-
-  const handleApplySuggested = () => {
-    const eligible = suggestData?.eligible_count ?? 0;
-    if (!eligible) return;
-    const matchName = matchLabel(suggestData.slot);
-    requestConfirm(`Credit attendance for ${eligible} player(s) who voted available for ${matchName}?`, async () => {
-      setApplyingSuggest(true);
-      try {
-        const res = await api.post("/admin/attendance/suggest/apply", { slot_id: suggestSlotId });
-        toast.success(res.data.message);
-        await fetchAttendance();
-        await fetchSuggestData(suggestSlotId);
-      } catch (err) {
-        toast.error(err.response?.data?.error || "Failed to credit attendance");
-      } finally {
-        setApplyingSuggest(false);
-      }
-    });
-  };
+    fetchAttendance();
+    api.get("/admin/attendance/match-list").then((r) => {
+      setMatches(r.data.matches);
+      setWindowId((w) => w || r.data.matches[0]?.window_id || "");
+    }).catch(() => { toast.error("Couldn't load the matches"); setMatches([]); });
+  }, []);
 
   const toggleMobileExpanded = (id) => {
     setMobileExpanded(prev => {
@@ -211,9 +164,22 @@ export default function Attendance() {
     <div className="min-h-screen bg-brand-ground isolate">
       <Navbar />
       <ManageHeader hub="players" sub="attendance"
-        subtitle={'Ranked by attendance % — green rows are eligible for knockout matches. Credit a match from votes, or "+1" one person.'} />
+        subtitle="Tick who turned up, save once. The season ranking is below." />
       <div className="max-w-5xl mx-auto px-4 py-4">
 
+        <section className="max-w-xl mx-auto mb-8">
+          <h2 className="font-black text-brand-ink text-lg mb-2">Mark attendance for a match</h2>
+          {!matches ? <LoadingState /> : matches.length === 0 ? <EmptyState message="No matches in the last 60 days." /> : (
+            <>
+              <select className="input-field min-h-[52px] mb-3" aria-label="Match" value={windowId} onChange={(e) => setWindowId(e.target.value)}>
+                {matches.map((m) => <option key={m.window_id} value={m.window_id}>{formatDateDisplay(m.date)} · {m.label}{m.saved ? " ✓" : ""}</option>)}
+              </select>
+              {windowId && <AttendanceTaker key={windowId} windowId={windowId} onSaved={fetchAttendance} />}
+            </>
+          )}
+        </section>
+
+        <h2 className="font-black text-brand-ink text-lg mb-2">Season ranking and knockout list</h2>
         <div className="flex items-center justify-end mb-4 flex-wrap gap-3">
           <div className="flex items-center gap-3">
             {dirty && !saving && (
@@ -241,65 +207,6 @@ export default function Attendance() {
           <button onClick={handleAutoMarkTopN} disabled={loading} className="btn-secondary flex items-center gap-2">
             <Trophy size={15} /> Auto-Mark Top {settings.knockout_cutoff} as Eligible
           </button>
-        </div>
-
-        {/* Suggest Attendance from Votes */}
-        <div className="card mb-6">
-          <div className="flex items-center gap-2 mb-1">
-            <UserCheck size={16} className="text-pitch-600" />
-            <h2 className="font-bold text-brand-ink text-sm">Suggest Attendance from Votes</h2>
-          </div>
-          <p className="text-xs text-brand-muted mb-3">
-            Credit everyone who voted "Available" for a match — pick which one, review who's included, then apply.
-          </p>
-          <div className="flex flex-wrap items-end gap-3">
-            <div className="min-w-[220px]">
-              <label className="block text-xs font-medium text-gray-700 mb-1">Match</label>
-              <select
-                className="input-field py-1.5 text-sm"
-                value={suggestSlotId}
-                onChange={e => setSuggestSlotId(e.target.value)}
-              >
-                <option value="">Select a match…</option>
-                {slots.map(({ slot }) => (
-                  <option key={slot.id} value={slot.id}>{matchLabel(slot)}</option>
-                ))}
-              </select>
-            </div>
-            {suggestSlotId && !loadingSuggest && suggestData?.window && (
-              <button
-                onClick={handleApplySuggested}
-                disabled={applyingSuggest || suggestData.eligible_count === 0}
-                className="btn-primary text-sm py-1.5 px-4 disabled:opacity-50"
-              >
-                {applyingSuggest ? "Crediting…" : `Credit ${suggestData.eligible_count} Player(s)`}
-              </button>
-            )}
-          </div>
-
-          {suggestSlotId && loadingSuggest && <p className="text-xs text-brand-muted mt-3">Loading…</p>}
-
-          {suggestSlotId && !loadingSuggest && suggestData && (
-            !suggestData.window ? (
-              <p className="text-xs text-brand-muted mt-3">No voting window has ever been set for this match yet.</p>
-            ) : suggestData.candidates.length === 0 ? (
-              <p className="text-xs text-brand-muted mt-3">Nobody voted "Available" for this match.</p>
-            ) : (
-              <div className="mt-3 flex flex-wrap gap-1.5">
-                {suggestData.candidates.map(c => (
-                  <span
-                    key={c.id}
-                    title={c.already_credited ? "Already credited for this match" : "Will be credited"}
-                    className={`text-xs font-medium rounded-full px-2.5 py-1 ${
-                      c.already_credited ? "bg-gray-100 text-brand-muted line-through" : "bg-pitch-50 text-pitch-700"
-                    }`}
-                  >
-                    {c.name}
-                  </span>
-                ))}
-              </div>
-            )
-          )}
         </div>
 
         {/* Search */}
