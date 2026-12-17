@@ -177,3 +177,29 @@ def test_stream_sends_the_auction(client, admin_headers, auth_header, make_aucti
     res.close()
     assert "event: auction" in body
     assert f'"id":"{auction_id}"' in body.replace(" ", "")
+
+
+def _first_event(client, headers, auction_id):
+    import json
+    res = client.get(f"/api/auction/{auction_id}/stream", headers=headers, buffered=False)
+    body, chunks = "", iter(res.response)
+    for _ in range(20):
+        chunk = next(chunks)
+        body += chunk.decode() if isinstance(chunk, bytes) else chunk
+        if "event: auction" in body and "\n\n" in body.split("event: auction", 1)[1]:
+            break
+    res.close()
+    return json.loads(body.split("event: auction\ndata: ", 1)[1].split("\n\n", 1)[0])
+
+
+def test_stream_stamps_the_time_it_is_sent_not_when_it_was_built(client, admin_headers, auth_header, make_auction_setup):
+    """A late joiner must get the current server time, or their countdown
+    and SOLD-freshness checks are off by the payload's age."""
+    import time
+    from datetime import datetime
+    auction_id, cap_a, cap_b, _ = _setup(client, admin_headers, auth_header, make_auction_setup)
+    first = _first_event(client, cap_a, auction_id)
+    time.sleep(2)
+    second = _first_event(client, cap_b, auction_id)
+    gap = datetime.fromisoformat(second["server_now_iso"]) - datetime.fromisoformat(first["server_now_iso"])
+    assert gap.total_seconds() >= 1.5

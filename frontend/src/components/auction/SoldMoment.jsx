@@ -18,14 +18,18 @@ const STYLES = {
 // to share. Plays once per sale (keyed by the event id from the server).
 export default function SoldMoment({ event, clockOffset, size = "md", canShare = false, matchLabel, hidePrice = false }) {
   const seen = useRef(null);
-  const hideTimer = useRef(null);
   const [showing, setShowing] = useState(null);
 
-  useEffect(() => () => clearTimeout(hideTimer.current), []);
+  // Hide after a few seconds. Tied to the overlay itself (not to incoming
+  // updates), so a stream of live updates can never keep it open.
+  useEffect(() => {
+    if (!showing) return undefined;
+    const t = setTimeout(() => setShowing(null), SHOW_MS);
+    return () => clearTimeout(t);
+  }, [showing]);
 
   // Keyed on the event id only: every live update brings a new `event`
-  // object, and re-running on those used to cancel the hide timer, leaving
-  // the overlay stuck over the bid buttons until someone tapped Close.
+  // object for the same sale.
   const eventId = event?.id;
   useEffect(() => {
     if (!eventId) return;
@@ -41,8 +45,6 @@ export default function SoldMoment({ event, clockOffset, size = "md", canShare =
     setShowing(event);
     if (event.kind === "unsold") playUnsold();
     else { playSold(); vibrate([60, 40, 60, 40, 220]); }
-    clearTimeout(hideTimer.current);
-    hideTimer.current = setTimeout(() => setShowing(null), SHOW_MS);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [eventId]);
 

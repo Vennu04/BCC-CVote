@@ -2288,7 +2288,10 @@ def stream_auction(auction_id):
                     yield "event: gone\ndata: {}\n\n"
                     return
                 if payload is not None:
-                    yield f"event: auction\ndata: {dumps(payload)}\n\n"
+                    # The payload is built once and shared; stamp the time it
+                    # is SENT, or a late joiner's clock correction (countdown,
+                    # SOLD freshness) is off by however old the payload is.
+                    yield f"event: auction\ndata: {dumps({**payload, 'server_now_iso': to_iso_utc(utcnow())})}\n\n"
                 if time.monotonic() - last_beat >= HEARTBEAT_SECONDS:
                     last_beat = time.monotonic()
                     touch_presence(viewer, uid)
