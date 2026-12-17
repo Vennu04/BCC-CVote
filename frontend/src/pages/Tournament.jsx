@@ -1,10 +1,14 @@
 import { groupLabel } from "../utils/groupLabel";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
+import { useAuth } from "../context/AuthContext";
+import { isStaff } from "../utils/roles";
+import { matchActions } from "../utils/matchActions";
+import MatchActionsSheet from "../components/MatchActionsSheet";
 import api from "../utils/api";
 import { LoadingState } from "../components/LoadingState";
 import TeamCrest, { TeamsVs } from "../components/TeamCrest";
 import { formatDateDisplay } from "../utils/formatDate";
-import { MapPin, AlertTriangle, RefreshCw } from "lucide-react";
+import { MapPin, AlertTriangle, RefreshCw, ChevronRight } from "lucide-react";
 import { todayIst } from "../utils/formatDate";
 
 // Matches › Fixtures and Matches › Groups — the public tournament view
@@ -19,6 +23,9 @@ export function TournamentView({ view }) {
   const [tournaments, setTournaments] = useState([]);
   const [tournamentId, setTournamentId] = useState("");
   const GROUPS = tournament?.groups || ["A", "B", "C"];
+  const { user } = useAuth();
+  const [open, setOpen] = useState(null); // fixture whose actions are showing
+  const closeSheet = useCallback(() => setOpen(null), []);
 
   useEffect(() => { api.get("/tournaments").then((r) => setTournaments(r.data.tournaments || [])).catch(() => {}); }, []);
 
@@ -113,6 +120,15 @@ export function TournamentView({ view }) {
   }
 
   const today = todayIst();
+  // Tapping a match offers what this viewer can do with it (schedule, add
+  // players for the auction, suggest dates, watch the auction).
+  const isCurrent = !tournamentId || tournamentId === tournament?.id;
+  const ctx = {
+    staff: isStaff(user),
+    captainTeamIds: teams.filter((t) => user?.id && (t.captain_id === user.id || t.vice_captain_id === user.id)).map((t) => t.id),
+    today,
+  };
+  const actionsFor = (f) => (isCurrent ? matchActions(f, ctx) : []);
   const shown = fixtures.filter((f) => group === "all" || f.group === group);
   const upcoming = shown.filter((f) => f.date && !f.result && f.date >= today).sort((a, b) => (a.date + (a.time || "")).localeCompare(b.date + (b.time || "")));
   const results = shown.filter((f) => f.result || (f.date && f.date < today)).sort((a, b) => (b.date || "").localeCompare(a.date || ""));
@@ -121,14 +137,15 @@ export function TournamentView({ view }) {
   return (
     <>
       {chips}
-      <FixtureSection title="Upcoming" items={upcoming} empty="No upcoming matches scheduled." />
-      <FixtureSection title="Results" items={results} />
-      <FixtureSection title="Not scheduled yet" items={tbd} />
+      <FixtureSection title="Upcoming" items={upcoming} empty="No upcoming matches scheduled." actionsFor={actionsFor} onOpen={setOpen} />
+      <FixtureSection title="Results" items={results} actionsFor={actionsFor} onOpen={setOpen} />
+      <FixtureSection title="Not scheduled yet" items={tbd} actionsFor={actionsFor} onOpen={setOpen} />
+      {open && <MatchActionsSheet fixture={open} actions={actionsFor(open)} onClose={closeSheet} />}
     </>
   );
 }
 
-function FixtureSection({ title, items, empty }) {
+function FixtureSection({ title, items, empty, actionsFor, onOpen }) {
   if (items.length === 0 && !empty) return null;
   return (
     <section className="mb-5">
@@ -137,21 +154,21 @@ function FixtureSection({ title, items, empty }) {
         <p className="text-sm text-brand-muted bg-white rounded-2xl shadow-soft px-4 py-3">{empty}</p>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {items.map((f) => <FixtureCard key={f.id} f={f} />)}
+          {items.map((f) => <FixtureCard key={f.id} f={f} tappable={actionsFor(f).length > 0} onOpen={() => onOpen(f)} />)}
         </div>
       )}
     </section>
   );
 }
 
-function FixtureCard({ f }) {
+function FixtureCard({ f, tappable, onOpen }) {
   const chip = f.result
     ? { label: "Result", cls: "bg-amber-50 text-amber-800" }
     : f.date
       ? { label: f.date < todayIst() ? "Played" : "Scheduled", cls: "bg-gray-100 text-brand-muted" }
       : { label: "TBD", cls: "bg-amber-50 text-amber-800" };
-  return (
-    <div className="bg-white rounded-2xl shadow-soft p-4">
+  const body = (
+    <>
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs text-brand-muted">
           {groupLabel(f.group)} · Match {f.match_number}
@@ -163,7 +180,15 @@ function FixtureCard({ f }) {
       <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-brand-muted">
         {f.venue && <span className="flex items-center gap-1"><MapPin size={12} /> {f.venue}</span>}
         {f.result && <span className="text-pitch-700 font-semibold">{f.result}</span>}
+        {tappable && <span className="ml-auto flex items-center gap-0.5 font-bold text-brand-navy">Options <ChevronRight size={14} /></span>}
       </div>
-    </div>
+    </>
+  );
+  if (!tappable) return <div className="bg-white rounded-2xl shadow-soft p-4">{body}</div>;
+  return (
+    <button type="button" onClick={onOpen} aria-haspopup="dialog"
+      className="w-full text-left bg-white rounded-2xl shadow-soft p-4 transition-transform duration-150 active:scale-[0.99] hover:ring-2 hover:ring-brand-gold focus-visible:ring-2 focus-visible:ring-brand-gold">
+      {body}
+    </button>
   );
 }

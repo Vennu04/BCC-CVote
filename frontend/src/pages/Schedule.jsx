@@ -1,5 +1,6 @@
 import { groupLabel } from "../utils/groupLabel";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import toast from "react-hot-toast";
 import api from "../utils/api";
 import Navbar from "../components/Navbar";
@@ -94,8 +95,8 @@ function RequestCard({ p, admin, onChanged }) {
   );
 }
 
-function SuggestForm({ fixtures, onSent }) {
-  const [fixtureId, setFixtureId] = useState("");
+function SuggestForm({ fixtures, onSent, initialFixtureId = "" }) {
+  const [fixtureId, setFixtureId] = useState(initialFixtureId);
   const [options, setOptions] = useState([{ ...EMPTY_OPTION }]);
   const [busy, setBusy] = useState(false);
   const chosen = fixtures.find((f) => f.id === fixtureId);
@@ -162,6 +163,12 @@ export default function Schedule() {
   const admin = isStaff(user);
   const [proposals, setProposals] = useState(null);
   const [fixtures, setFixtures] = useState([]);
+  // Matches › Fixtures links here with ?fixture=<id> to start a date request.
+  const [params] = useSearchParams();
+  const wanted = params.get("fixture");
+  const formRef = useRef(null);
+  const preselect = fixtures.some((f) => f.id === wanted) ? wanted : "";
+  useEffect(() => { if (preselect) formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }); }, [preselect]);
   const load = useCallback(() => {
     api.get("/schedule/proposals").then((r) => setProposals(r.data.proposals || [])).catch(() => setProposals([]));
     api.get("/schedule/fixtures").then((r) => setFixtures(r.data.fixtures || [])).catch(() => setFixtures([]));
@@ -179,7 +186,7 @@ export default function Schedule() {
             {proposals.length === 0 && <p className="text-center text-brand-muted py-2">No open date requests.</p>}
           </>
         )}
-        {fixtures.length > 0 && <SuggestForm fixtures={fixtures} onSent={load} />}
+        {fixtures.length > 0 && <div ref={formRef} className="scroll-mt-20"><SuggestForm fixtures={fixtures} onSent={load} initialFixtureId={preselect} key={preselect} /></div>}
         {fixtures.length === 0 && !admin && proposals?.length === 0 && (
           <p className="text-center text-sm text-brand-muted">Only captains of a team (picked by an admin) can suggest match dates.</p>
         )}
