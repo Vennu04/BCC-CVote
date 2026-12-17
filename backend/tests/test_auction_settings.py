@@ -13,7 +13,8 @@ def _create(client, headers, setup):
 def test_defaults_then_edit_and_new_auction_uses_them(client, admin_headers, make_auction_setup):
     rules = client.get("/api/settings/auction-rules", headers=admin_headers).get_json()["rules"]
     assert rules == {"points_budget": 17, "starting_price": 8.5, "session_minutes": 25,
-                     "release_timeout_seconds": 30, "min_pool_size": 20, "max_per_side": 14}
+                     "release_timeout_seconds": 30, "min_pool_size": 20, "max_per_side": 14,
+                     "bid_countdown_seconds": 20}
 
     res = client.put("/api/admin/settings/auction-rules", headers=admin_headers,
                      json={"points_budget": 20, "starting_price": 9, "min_pool_size": 22, "session_minutes": 30})

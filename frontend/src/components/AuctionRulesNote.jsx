@@ -50,6 +50,10 @@ export default function AuctionRulesNote({ auction }) {
             <p className="font-semibold text-gray-800 mb-1">Procedure</p>
             <ul className="list-disc list-inside space-y-0.5">
               <li>The entire auction runs itself once admin clicks <strong>Start</strong> — the first player releases automatically, and every player after that releases itself the moment the previous one's bidding resolves, moving on to the next category by itself once one runs out, all the way to completion. Who comes up next is always picked automatically (by batting/bowling average), never hand-picked.</li>
+              {auction.bid_countdown_seconds > 0 && (
+                <li><strong>Going once, going twice…</strong> After every bid or pass, the other captain has <strong>{auction.bid_countdown_seconds} seconds</strong> to answer. If the clock runs out they count as passed — the top bid wins the player (or, if nobody bid, the player goes unsold for now).</li>
+              )}
+              <li>If nobody bids or passes on a player within <strong>{auction.release_timeout_seconds || 30} seconds</strong>, the player is passed and offered again later.</li>
               <li>If both captains decline a player at the base price, that player becomes the <strong>last option</strong> in their category — offered again only after everyone else in it is resolved.</li>
               <li>The moment a captain's roster fills a category's quota, every remaining player in that category goes to the <strong>other</strong> captain for free.</li>
               <li>If a captain's points hit 0, the opponent can claim any remaining player, in any category, for free (<strong>Free Pick</strong>) without bidding against them — but never more than their own half of that category.</li>

@@ -1,6 +1,8 @@
 import logging
 
-from flask import Blueprint, request, jsonify
+import time
+
+from flask import Blueprint, Response, current_app, request, jsonify, stream_with_context
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from bson import ObjectId
 from datetime import datetime, timedelta
@@ -651,6 +653,7 @@ def _maybe_timeout_current_player(auction):
         "captain_id": None, "action": "timeout_drop", "amount": None,
         "created_at": utcnow(),
     })
+    _record_event(str(auction["_id"]), "unsold", player_id)
     _maybe_auto_release_next(str(auction["_id"]))
 
 
@@ -1019,6 +1022,7 @@ def start_auction(auction_id):
         {"$set": {"status": "active", "started_at": now, "ends_at": ends_at,
                   "session_minutes": rules["session_minutes"],
                   "release_timeout_seconds": rules["release_timeout_seconds"],
+                  "bid_countdown_seconds": rules["bid_countdown_seconds"],
                    # Always the canonical first category -- admin no longer
                    # picks a starting category by hand (that was the whole
                    # point of the one manual click this replaces), so there's
@@ -1175,13 +1179,17 @@ def my_active_auction():
 
 # ── Shared live state (admin + the two assigned captains) ───────────────────────
 
-@auction_bp.route("/auction/<auction_id>", methods=["GET"])
-@jwt_required()
-def get_auction(auction_id):
+def tick_auction(auction_id):
+    """Runs every lazy, time-based rule for an active auction -- the 25-minute
+    session cap, the per-player idle timeout, the bid countdown and
+    auto-release -- in that order, then returns the auction as it now stands
+    (None if it doesn't exist). Called from every GET and, continuously, by
+    the live-stream watcher (services/auction_live.py), so the auction keeps
+    moving even when nobody is polling. Every step is compare-and-swap
+    guarded, so two gunicorn workers ticking at once is safe."""
     auction = _auction_or_404(auction_id)
     if not auction:
-        return jsonify({"error": "Auction not found"}), 404
-
+        return None
     if auction["status"] == "active":
         _apply_timeout_fallback(auction)
         auction = _auction_or_404(auction_id)  # re-fetch in case the fallback just completed it
@@ -1195,23 +1203,32 @@ def get_auction(auction_id):
             _maybe_timeout_current_player(auction)
             auction = _auction_or_404(auction_id)
         if auction["status"] == "active":
+            _maybe_countdown_resolve(auction)
+            auction = _auction_or_404(auction_id)
+        if auction["status"] == "active":
             _maybe_auto_release_next(auction_id)
             auction = _auction_or_404(auction_id)
+    return auction
 
-    user = get_current_user()
-    if not user:
-        return jsonify({"error": "Access denied"}), 403
+
+def audience_for(auction, user):
+    """participant (one of the two captains), staff (admins/organizers) or
+    spectator (any other signed-in member). Spectators watch live but never
+    see points or prices -- see spectator_view."""
     uid = str(user["_id"])
-    is_participant = uid in (auction["captain_a_id"], auction["captain_b_id"])
-    if not is_participant and not is_staff(user):
-        return jsonify({"error": "Access denied"}), 403
+    if uid in (auction["captain_a_id"], auction["captain_b_id"]):
+        return "participant"
+    return "staff" if is_staff(user) else "spectator"
 
-    # Records the first time each captain's own JWT hits this endpoint --
-    # naturally happens the moment they click "Join Auction" and the page
-    # loads. Set once (never cleared), so admin can see "both captains are
-    # here" before deciding to hit Start, without needing a heartbeat or
-    # presence system for something this simple.
-    if is_participant:
+
+def mark_viewer(auction, user):
+    """Records the first time each captain's own JWT opens the auction --
+    naturally happens the moment they click "Join Auction" and the page
+    loads. Set once (never cleared), so admin can see "both captains are
+    here" before deciding to hit Start. Also refreshes the viewer's live
+    presence (the green "online" dot)."""
+    uid = str(user["_id"])
+    if uid in (auction["captain_a_id"], auction["captain_b_id"]):
         joined_field = "captain_a_joined_at" if uid == auction["captain_a_id"] else "captain_b_joined_at"
         if not auction.get(joined_field):
             mongo.db.auctions.update_one(
@@ -1219,7 +1236,29 @@ def get_auction(auction_id):
                 {"$set": {joined_field: utcnow()}},
             )
             auction[joined_field] = utcnow()
+    touch_presence(auction, uid)
 
+
+@auction_bp.route("/auction/<auction_id>", methods=["GET"])
+@jwt_required()
+def get_auction(auction_id):
+    auction = tick_auction(auction_id)
+    if not auction:
+        return jsonify({"error": "Auction not found"}), 404
+    user = get_current_user()
+    if not user:
+        return jsonify({"error": "Access denied"}), 403
+    mark_viewer(auction, user)
+    payload = build_auction_payload(auction_id)
+    if audience_for(auction, user) == "spectator":
+        payload = spectator_view(payload)
+    return jsonify(payload)
+
+
+def build_auction_payload(auction_id):
+    """Everything any screen needs about one auction, as a plain dict. The
+    same for both captains and staff; spectators get spectator_view() of it."""
+    auction = _auction_or_404(auction_id)
     players = list(mongo.db.auction_players.find({"auction_id": auction_id}))
     players_by_id = {str(p["_id"]): p for p in players}
     # Captains are deliberately excluded from the auctioned pool itself (see
@@ -1356,6 +1395,7 @@ def get_auction(auction_id):
             "captain_name": captain_name(b["captain_id"]),
             "action": b["action"],
             "amount": b.get("amount"),
+            "auto": b.get("auto", False),
             "player_name": users_map.get(players_by_id.get(b["player_id"], {}).get("user_id", ""), {}).get("name", "?"),
             "created_at": format_ist(b["created_at"]),
         } for b in bids]
@@ -1419,7 +1459,7 @@ def get_auction(auction_id):
                     "attendance_percentage": u.get("attendance_percentage"),
                 })
 
-    return jsonify({
+    return {
         "id": auction_id,
         "status": auction["status"],
         "is_test": auction.get("is_test", False),
@@ -1443,7 +1483,14 @@ def get_auction(auction_id):
         "is_complete": is_complete,
         "captain_a_joined": bool(auction.get("captain_a_joined_at")),
         "captain_b_joined": bool(auction.get("captain_b_joined_at")),
-    })
+        "bid_countdown_seconds": auction.get("bid_countdown_seconds", 0),
+        "countdown": _countdown_for(auction),
+        "last_event": _last_event_view(auction, users_map, reveal_prices),
+        "presence": _presence_for(auction),
+        "reactions": _recent_reactions(auction_id),
+        "summary": _auction_summary(auction, players, users_map) if auction["status"] == "completed" else None,
+        "server_now_iso": to_iso_utc(utcnow()),
+    }
 
 
 # ── Captain actions ───────────────────────────────────────────────────────────────
@@ -1533,10 +1580,12 @@ def place_bid(auction_id):
         return jsonify({"error": "A numeric amount is required"}), 400
 
     payload, status = _bid_core(auction, auction_id, captain_id, amount)
+    if status == 200:
+        notify_outbid_async(auction, captain_id, amount)
     return jsonify(payload), status
 
 
-def _drop_core(auction, auction_id, captain_id):
+def _drop_core(auction, auction_id, captain_id, auto=False):
     """Shared by the captain's own drop endpoint and admin's proxy-drop
     endpoint below -- see _bid_core's docstring for why this is factored out."""
     if not auction.get("current_player_id"):
@@ -1567,10 +1616,13 @@ def _drop_core(auction, auction_id, captain_id):
     if last_bid and last_bid["captain_id"] == captain_id:
         return {"error": "That captain has the highest bid — they can't drop out now"}, 400
 
-    mongo.db.auction_bids.insert_one({
+    drop_doc = {
         "auction_id": auction_id, "player_id": player_id, "captain_id": captain_id,
         "action": "drop", "amount": None, "created_at": utcnow(),
-    })
+    }
+    if auto:
+        drop_doc["auto"] = True  # the bid countdown ran out on this captain
+    mongo.db.auction_bids.insert_one(drop_doc)
 
     if last_bid and last_bid["captain_id"] == other_captain:
         # The other captain is the sole remaining bidder with an active bid — awarded immediately.
@@ -1589,6 +1641,7 @@ def _drop_core(auction, auction_id, captain_id):
             {"_id": auction["_id"], "current_player_id": player_id},
             {"$set": {"current_player_id": None}},
         )
+        _record_event(auction_id, "sold", player_id, other_captain, last_bid["amount"])
         result = {"message": "Sold", "sold_to": other_captain, "sold_price": last_bid["amount"]}
         _maybe_auto_release_next(auction_id)
         return result, 200
@@ -1602,6 +1655,7 @@ def _drop_core(auction, auction_id, captain_id):
         # back until every other player in the category has already gone.
         mongo.db.auction_players.update_one({"_id": ObjectId(player_id)}, {"$set": {"deprioritized": True}})
         mongo.db.auctions.update_one({"_id": auction["_id"]}, {"$set": {"current_player_id": None}})
+        _record_event(auction_id, "unsold", player_id)
         result = {"message": "Both captains passed — this player becomes the last option in their category"}
         _maybe_auto_release_next(auction_id)
         return result, 200
@@ -1841,6 +1895,408 @@ def free_pick(auction_id):
     # transfer to the other captain immediately too, not sit unresolved.
     auction = _auction_or_404(auction_id)
     _check_leftover_award(auction, player["category"])
+    _record_event(auction_id, "free", str(player["_id"]), captain_id, 0)
     _maybe_auto_release_next(auction_id)
 
     return jsonify({"message": "Player picked for free"})
+
+
+# ── Live-auction experience: countdown, sold moments, presence, reactions ────
+# Everything below feeds the "real auction" screens (captain page, big-screen
+# TV view, spectators). None of it changes who can buy whom -- apart from the
+# bid countdown, which is an admin setting (0 = off).
+
+ACTIVE_ACTIONS = ("bid", "drop", "void")
+PRESENCE_WINDOW_SECONDS = 25
+REACTION_WINDOW_SECONDS = 15
+REACTION_EMOJIS = ("👏", "🔥", "😮", "😂", "🏏", "💰")
+_presence_written = {}  # (auction_id, user_id) -> last write, per process
+
+
+def _record_event(auction_id, kind, player_id, to_captain=None, price=None):
+    """The latest sold / unsold / free moment, kept on the auction so every
+    screen can play the same SOLD animation exactly once (by event id)."""
+    mongo.db.auctions.update_one(
+        {"_id": ObjectId(auction_id)},
+        {"$set": {"last_event": {
+            "id": str(ObjectId()), "kind": kind, "player_id": player_id,
+            "to": to_captain, "price": price, "at": utcnow(),
+        }}},
+    )
+
+
+def _last_event_view(auction, users_map, reveal_prices):
+    event = auction.get("last_event")
+    if not event:
+        return None
+    player = mongo.db.auction_players.find_one({"_id": ObjectId(event["player_id"])}) if event.get("player_id") else None
+    user = users_map.get(player["user_id"]) if player else None
+    if player and not user:
+        user = mongo.db.users.find_one({"_id": ObjectId(player["user_id"])}) or {}
+    to = users_map.get(event.get("to")) or {}
+    return {
+        "id": event["id"], "kind": event["kind"],
+        "player_name": (user or {}).get("name", "?"),
+        "category": player["category"] if player else None,
+        "to_name": to.get("name"), "to_team": to.get("team_name") or None,
+        "to_captain_id": event.get("to"),
+        "price": event.get("price") if reveal_prices else None,
+        "at_iso": to_iso_utc(event.get("at")),
+    }
+
+
+def _countdown_state(auction):
+    """What the clock on the current player is counting down to, or None.
+    kind = "idle" (nobody has acted: passed when it ends), "bid" (someone
+    leads: SOLD to them when it ends) or "pass" (one captain passed: unsold
+    when it ends). `silent` is the captain who must answer before the end."""
+    if auction.get("status") != "active" or auction.get("is_paused"):
+        return None
+    player_id = auction.get("current_player_id")
+    released_at = auction.get("current_player_released_at")
+    if not player_id or not released_at:
+        return None
+    auction_id = str(auction["_id"])
+    this_round = {"auction_id": auction_id, "player_id": player_id, "created_at": {"$gte": released_at}}
+    last_action = mongo.db.auction_bids.find_one(
+        {**this_round, "action": {"$in": list(ACTIVE_ACTIONS)}}, sort=[("created_at", -1)],
+    )
+    if not last_action:
+        timeout = auction.get("release_timeout_seconds") or PLAYER_RELEASE_TIMEOUT_SECONDS
+        return {"kind": "idle", "since": released_at, "seconds": timeout, "silent": None, "action_id": None}
+    seconds = auction.get("bid_countdown_seconds") or 0
+    if not seconds:
+        return None
+    last_bid = mongo.db.auction_bids.find_one({**this_round, "action": "bid"}, sort=[("created_at", -1)])
+    a, b = auction["captain_a_id"], auction["captain_b_id"]
+    if last_bid:
+        kind, silent = "bid", (b if last_bid["captain_id"] == a else a)
+    else:
+        dropped = mongo.db.auction_bids.find_one({**this_round, "action": "drop"}, sort=[("created_at", -1)])
+        if not dropped:
+            return None  # only a cancelled bid so far -- nothing to resolve yet
+        kind, silent = "pass", (b if dropped["captain_id"] == a else a)
+    return {"kind": kind, "since": last_action["created_at"], "seconds": seconds,
+            "silent": silent, "action_id": str(last_action["_id"])}
+
+
+def _countdown_for(auction):
+    state = _countdown_state(auction)
+    if not state:
+        return None
+    return {
+        "kind": state["kind"], "seconds": state["seconds"],
+        "ends_at_iso": to_iso_utc(state["since"] + timedelta(seconds=state["seconds"])),
+        "waiting_on": state["silent"],
+    }
+
+
+def _maybe_countdown_resolve(auction):
+    """Going once, going twice… When the bid countdown runs out, the captain
+    who didn't answer counts as passed: a standing bid is SOLD to its leader;
+    a lone pass becomes "both passed" (unsold, back of the category). Exactly
+    the same path as that captain pressing Pass, so every rule still applies.
+    Claimed with a compare-and-swap on the triggering action, so two workers
+    (or a last-second real click) can never resolve the same moment twice."""
+    state = _countdown_state(auction)
+    if not state or state["kind"] == "idle" or not state["silent"]:
+        return
+    if utcnow() - state["since"] < timedelta(seconds=state["seconds"]):
+        return
+    claimed = mongo.db.auctions.update_one(
+        {"_id": auction["_id"], "current_player_id": auction["current_player_id"],
+         "current_player_released_at": auction["current_player_released_at"],
+         "countdown_claimed": {"$ne": state["action_id"]}},
+        {"$set": {"countdown_claimed": state["action_id"]}},
+    )
+    if claimed.modified_count == 0:
+        return
+    auction_id = str(auction["_id"])
+    player_id = auction["current_player_id"]
+    payload, status = _drop_core(_auction_or_404(auction_id), auction_id, state["silent"], auto=True)
+    if status == 200 and payload.get("sold_to"):
+        _notify_player_sold(auction, player_id, payload["sold_to"], payload["sold_price"])
+
+
+def touch_presence(auction, user_id):
+    key = (str(auction["_id"]), user_id)
+    now = utcnow()
+    last = _presence_written.get(key)
+    if last and (now - last).total_seconds() < 8:
+        return
+    _presence_written[key] = now
+    mongo.db.auction_presence.update_one(
+        {"auction_id": key[0], "user_id": user_id}, {"$set": {"seen_at": now}}, upsert=True,
+    )
+
+
+def _presence_for(auction):
+    since = utcnow() - timedelta(seconds=PRESENCE_WINDOW_SECONDS)
+    online = {d["user_id"] for d in mongo.db.auction_presence.find(
+        {"auction_id": str(auction["_id"]), "seen_at": {"$gte": since}}, {"user_id": 1})}
+    return {
+        "captain_a_online": auction["captain_a_id"] in online,
+        "captain_b_online": auction["captain_b_id"] in online,
+        "watching": len(online),
+    }
+
+
+def _captain_online(auction_id, user_id):
+    since = utcnow() - timedelta(seconds=PRESENCE_WINDOW_SECONDS)
+    return mongo.db.auction_presence.find_one(
+        {"auction_id": auction_id, "user_id": user_id, "seen_at": {"$gte": since}}) is not None
+
+
+def _recent_reactions(auction_id):
+    since = utcnow() - timedelta(seconds=REACTION_WINDOW_SECONDS)
+    docs = mongo.db.auction_reactions.find(
+        {"auction_id": auction_id, "created_at": {"$gte": since}}).sort("created_at", -1).limit(30)
+    return [{"id": str(d["_id"]), "emoji": d["emoji"], "name": d.get("name", "")} for d in docs][::-1]
+
+
+def _auction_summary(auction, players, users_map):
+    """Post-auction highlights -- counts and names only, never prices (those
+    stay confidential once an auction is completed)."""
+    auction_id = str(auction["_id"])
+    bids = list(mongo.db.auction_bids.find({"auction_id": auction_id, "action": "bid"}, {"player_id": 1}))
+    per_player = {}
+    for b in bids:
+        per_player[b["player_id"]] = per_player.get(b["player_id"], 0) + 1
+    by_id = {str(p["_id"]): p for p in players}
+    name_of = lambda pid: users_map.get(by_id.get(pid, {}).get("user_id"), {}).get("name", "?")
+    # A "most wanted" player needs an actual contest (2+ bids).
+    contested = sorted(((pid, n) for pid, n in per_player.items() if n >= 2), key=lambda kv: -kv[1])[:3]
+    sold_times = [p["sold_at"] for p in players if p.get("sold_at")]
+    started = auction.get("started_at")
+    minutes = None
+    if started and sold_times:
+        minutes = max(1, round((max(sold_times) - started).total_seconds() / 60))
+    unsold_rounds = mongo.db.auction_bids.count_documents({"auction_id": auction_id, "action": "timeout_drop"}) + \
+        sum(1 for p in players if p.get("deprioritized"))
+    first_pick = {}
+    for cid in (auction["captain_a_id"], auction["captain_b_id"]):
+        mine = sorted((p for p in players if p.get("sold_to") == cid and p.get("assigned_via") == "bid"),
+                      key=lambda p: p.get("sold_at") or datetime.min)
+        first_pick[cid] = users_map.get(mine[0]["user_id"], {}).get("name") if mine else None
+    return {
+        "total_bids": len(bids),
+        "bidding_wars": sum(1 for n in per_player.values() if n >= 2),
+        "players_bid_on": len(per_player),
+        "players_free": sum(1 for p in players if p.get("assigned_via") in ("leftover_free", "free_pick")),
+        "most_contested": [{"name": name_of(pid), "bids": n} for pid, n in contested],
+        "minutes": minutes,
+        "unsold_rounds": unsold_rounds,
+        "first_pick_a": first_pick[auction["captain_a_id"]],
+        "first_pick_b": first_pick[auction["captain_b_id"]],
+    }
+
+
+def spectator_view(payload):
+    """What a member who isn't one of the two captains (or staff) sees: the
+    whole live show -- player, who leads, the clock, SOLD moments, rosters --
+    but no points, prices or bid amounts, and not the captains' chat."""
+    import copy
+    out = copy.deepcopy(payload)
+    for key in ("captain_a", "captain_b"):
+        c = out.get(key)
+        if c:
+            c["points_remaining"] = None
+            c["is_drained"] = None
+            for r in c.get("roster", []):
+                r["price"] = None
+                r["assigned_via"] = None
+    cp = out.get("current_player")
+    if cp:
+        cp["current_high_bid"] = None
+    for b in out.get("bid_feed", []):
+        b["amount"] = None
+    if out.get("last_event"):
+        out["last_event"]["price"] = None
+    out["chat_feed"] = []
+    out["spectator"] = True
+    return out
+
+
+def notify_outbid_async(auction, bidder_id, amount):
+    """Push "you've been outbid" to the other captain -- only when their
+    auction screen isn't open (no live presence), so nobody watching the
+    screen gets a notification for every raise. Sent off the request thread:
+    web push calls are slow and must never delay the bid itself."""
+    from flask import current_app
+    import threading
+    other = auction["captain_b_id"] if bidder_id == auction["captain_a_id"] else auction["captain_a_id"]
+    auction_id = str(auction["_id"])
+    if _captain_online(auction_id, other):
+        return
+    app = current_app._get_current_object()
+    bidder = mongo.db.users.find_one({"_id": ObjectId(bidder_id)}, {"name": 1}) or {}
+
+    def send():
+        with app.app_context():
+            try:
+                from ..services.push import send_push_to_user_ids
+                send_push_to_user_ids([ObjectId(other)], {
+                    "title": "You've been outbid",
+                    "body": f"{bidder.get('name', 'The other captain')} bid {amount} — your move.",
+                    "url": f"/auction/{auction_id}", "tag": f"auction-{auction_id}",
+                })
+            except Exception:
+                logger.exception("outbid push failed")
+    threading.Thread(target=send, daemon=True).start()
+
+
+@auction_bp.route("/auction/live", methods=["GET"])
+@jwt_required()
+def list_live_auctions():
+    """Auctions anyone signed in can watch right now (pending or active)."""
+    out = []
+    for a in mongo.db.auctions.find({"status": {"$in": ["pending", "active"]}}).sort("created_at", -1).limit(10):
+        names = {str(u["_id"]): u.get("name", "?") for u in mongo.db.users.find(
+            {"_id": {"$in": [ObjectId(a["captain_a_id"]), ObjectId(a["captain_b_id"])]}}, {"name": 1})}
+        out.append({
+            "id": str(a["_id"]), "status": a["status"], "is_test": a.get("is_test", False),
+            "match_label": _auction_match_label(a),
+            "captain_a": names.get(a["captain_a_id"], "?"), "captain_b": names.get(a["captain_b_id"], "?"),
+        })
+    return jsonify({"auctions": out})
+
+
+@auction_bp.route("/auction/<auction_id>/react", methods=["POST"])
+@jwt_required()
+@limiter.limit("30 per minute")
+def react(auction_id):
+    auction = _auction_or_404(auction_id)
+    if not auction:
+        return jsonify({"error": "Auction not found"}), 404
+    if auction["status"] not in ("pending", "active"):
+        return jsonify({"error": "Reactions are only for a live auction"}), 400
+    emoji = (request.get_json(silent=True) or {}).get("emoji")
+    if emoji not in REACTION_EMOJIS:
+        return jsonify({"error": "Unknown reaction"}), 400
+    user = get_current_user()
+    if not user:
+        return jsonify({"error": "Access denied"}), 403
+    mongo.db.auction_reactions.insert_one({
+        "auction_id": auction_id, "emoji": emoji, "user_id": str(user["_id"]),
+        "name": user.get("name", ""), "created_at": utcnow(),
+    })
+    return jsonify({"message": "ok"}), 201
+
+
+@auction_bp.route("/admin/auction/<auction_id>/void-last-bid", methods=["POST"])
+@admin_required
+def void_last_bid(auction_id):
+    """Takes back the latest bid on the player up now -- for a fat-finger or
+    misheard bid. The previous bid (or the base price) becomes the top bid
+    again, the clock restarts, and both captains see a note in the chat."""
+    auction = _auction_or_404(auction_id)
+    if not auction:
+        return jsonify({"error": "Auction not found"}), 404
+    if auction["status"] != "active" or not auction.get("current_player_id"):
+        return jsonify({"error": "No player is up for bidding"}), 400
+    player_id = auction["current_player_id"]
+    released_at = auction.get("current_player_released_at")
+    query = {"auction_id": auction_id, "player_id": player_id, "action": "bid"}
+    if released_at:
+        query["created_at"] = {"$gte": released_at}
+    last_bid = mongo.db.auction_bids.find_one(query, sort=[("created_at", -1)])
+    if not last_bid:
+        return jsonify({"error": "There's no bid on this player to cancel"}), 400
+    admin = get_current_user()
+    result = mongo.db.auction_bids.update_one(
+        {"_id": last_bid["_id"], "action": "bid"},
+        {"$set": {"action": "voided_bid", "voided_by": str(admin["_id"]), "voided_at": utcnow()}},
+    )
+    if result.modified_count == 0:
+        return jsonify({"error": "That bid was already cancelled"}), 409
+    mongo.db.auction_bids.insert_one({
+        "auction_id": auction_id, "player_id": player_id, "captain_id": last_bid["captain_id"],
+        "action": "void", "amount": last_bid["amount"], "created_at": utcnow(),
+    })
+    bidder = mongo.db.users.find_one({"_id": ObjectId(last_bid["captain_id"])}, {"name": 1}) or {}
+    player = _player_doc(auction_id, player_id)
+    pname = (mongo.db.users.find_one({"_id": ObjectId(player["user_id"])}, {"name": 1}) or {}).get("name", "?") if player else "?"
+    _log_proxy_note(auction_id, admin, f"Admin cancelled {bidder.get('name', '?')}'s bid of {last_bid['amount']} on {pname}.")
+    log_action(admin["_id"], "void_bid", "auction_bid", str(last_bid["_id"]),
+               old_value={"amount": last_bid["amount"], "captain_id": last_bid["captain_id"]})
+    return jsonify({"message": f"Cancelled {bidder.get('name', '?')}'s bid of {last_bid['amount']}"})
+
+
+# ── Live stream (Server-Sent Events) ─────────────────────────────────────────
+
+STREAM_SECONDS = 300      # client reconnects after this; keeps threads from piling up
+HEARTBEAT_SECONDS = 10
+
+
+def live_fingerprint(auction):
+    """Cheap "did anything visible change?" check for the live watcher."""
+    aid = str(auction["_id"])
+    since = utcnow() - timedelta(seconds=PRESENCE_WINDOW_SECONDS)
+    online = sorted(d["user_id"] for d in mongo.db.auction_presence.find(
+        {"auction_id": aid, "seen_at": {"$gte": since}}, {"user_id": 1}))
+    return (
+        auction.get("status"), auction.get("current_player_id"), auction.get("current_player_released_at"),
+        auction.get("is_paused"), auction.get("auto_release_category"),
+        bool(auction.get("captain_a_joined_at")), bool(auction.get("captain_b_joined_at")),
+        (auction.get("last_event") or {}).get("id"),
+        mongo.db.auction_bids.count_documents({"auction_id": aid}),
+        mongo.db.auction_chat.count_documents({"auction_id": aid}),
+        mongo.db.auction_reactions.count_documents({"auction_id": aid}),
+        tuple(online),
+    )
+
+
+@auction_bp.after_request
+def _poke_live_watchers(response):
+    """Any successful change to an auction wakes this process's live watcher
+    so open screens update straight away instead of on the next check."""
+    if request.method == "POST" and response.status_code < 400:
+        auction_id = (request.view_args or {}).get("auction_id")
+        if auction_id:
+            from ..services import auction_live
+            auction_live.poke(auction_id)
+    return response
+
+
+@auction_bp.route("/auction/<auction_id>/stream", methods=["GET"])
+@jwt_required()
+def stream_auction(auction_id):
+    from ..services import auction_live
+    auction = _auction_or_404(auction_id)
+    if not auction:
+        return jsonify({"error": "Auction not found"}), 404
+    user = get_current_user()
+    if not user:
+        return jsonify({"error": "Access denied"}), 403
+    audience = audience_for(auction, user)
+    mark_viewer(auction, user)
+    try:
+        watcher = auction_live.subscribe(current_app._get_current_object(), auction_id)
+    except auction_live.StreamsFull:
+        return jsonify({"error": "Live updates are busy — falling back to refresh"}), 503
+    viewer = {"_id": auction["_id"]}
+    uid = str(user["_id"])
+    dumps = current_app.json.dumps
+
+    def events():
+        try:
+            yield "retry: 3000\n\n"
+            seen, started, last_beat = -1, time.monotonic(), time.monotonic()
+            while time.monotonic() - started < STREAM_SECONDS:
+                payload, seen, gone = watcher.wait(seen, audience, timeout=2)
+                if gone:
+                    yield "event: gone\ndata: {}\n\n"
+                    return
+                if payload is not None:
+                    yield f"event: auction\ndata: {dumps(payload)}\n\n"
+                if time.monotonic() - last_beat >= HEARTBEAT_SECONDS:
+                    last_beat = time.monotonic()
+                    touch_presence(viewer, uid)
+                    yield ": ping\n\n"
+        finally:
+            auction_live.unsubscribe(watcher)
+
+    response = Response(stream_with_context(events()), mimetype="text/event-stream")
+    response.headers["Cache-Control"] = "no-cache, no-transform"
+    response.headers["X-Accel-Buffering"] = "no"  # nginx: pass each event straight through
+    return response

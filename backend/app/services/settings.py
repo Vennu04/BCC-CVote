@@ -17,6 +17,10 @@ AUCTION_RULES = {
     "starting_price": (8.5, float, 0, 100, "Base price per player"),
     "session_minutes": (25, int, 5, 180, "Auction clock (minutes)"),
     "release_timeout_seconds": (30, int, 10, 600, "Time to bid or drop a player (seconds)"),
+    # "Going once, going twice…": after any bid or pass, the captain who hasn't
+    # answered gets this long before they count as passed (so a lead bid wins).
+    # 0 switches it off and the old wait-for-both-captains behaviour returns.
+    "bid_countdown_seconds": (20, int, 0, 120, "Going once… twice… sold: seconds to answer a bid (0 = off)"),
     "min_pool_size": (20, int, 2, 60, "Fewest players needed for an auction"),
     "max_per_side": (14, int, 1, 40, "Most players per side"),
 }

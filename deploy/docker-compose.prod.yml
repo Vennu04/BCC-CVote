@@ -40,7 +40,11 @@ services:
       AWS_REGION: ap-south-1
       FRONTEND_URL: https://${APP_HOSTNAME}
       DEVICE_LOCK_ENABLED: "false"
-      GUNICORN_WORKERS: 2
+      # One process, many threads: every live-auction screen and every bid
+      # share the same process, so a bid reaches all screens instantly and
+      # two processes can never race each other on the same auction.
+      GUNICORN_WORKERS: 1
+      GUNICORN_THREADS: 48
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:5000/health"]
       interval: 30s

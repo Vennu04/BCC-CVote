@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useCallback } from "react";
-import { useLocation } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import api from "../../utils/api";
 import toast from "react-hot-toast";
 import Navbar from "../../components/Navbar";
@@ -17,7 +17,10 @@ import { useAuth } from "../../context/AuthContext";
 import { useAuction } from "../../hooks/useAuction";
 import { STATUS_STYLES } from "../../utils/windowStatus";
 import { matchLabel, matchTeams, matchWhen } from "../../utils/matchLabel";
-import { Gavel, PlayCircle, StopCircle, RefreshCw, Copy, Pause, CheckCircle2, FlaskConical, Link2, Scale } from "lucide-react";
+import { Gavel, PlayCircle, StopCircle, RefreshCw, Copy, Pause, CheckCircle2, FlaskConical, Link2, Scale, Tv, Undo2 } from "lucide-react";
+import BidClock from "../../components/auction/BidClock";
+import SoldMoment from "../../components/auction/SoldMoment";
+import { LiveStatus, SoundToggle } from "../../components/auction/LiveBits";
 import { LoadingState } from "../../components/LoadingState";
 
 import { buildWhatsAppSummary, ACTIVE_AUCTION_KEY as STORAGE_KEY } from "../../utils/auctionShare";
@@ -70,7 +73,25 @@ export default function AdminAuction() {
   const [proxying, setProxying] = useState(null); // `${captainId}:bid` | `${captainId}:drop`
 
   const [auctionId, setAuctionId] = useState(() => localStorage.getItem(STORAGE_KEY) || null);
-  const { auction, loading, refetch, sendChatMessage, sendingChat } = useAuction(auctionId);
+  const { auction, loading, refetch, sendChatMessage, sendingChat, connection, clockOffset } = useAuction(auctionId);
+  const [voiding, setVoiding] = useState(false);
+
+  // Takes back the last bid on the player up now (fat finger / misheard).
+  const handleVoidLastBid = async () => {
+    const cp = auction?.current_player;
+    if (!cp?.current_high_bidder) return;
+    if (!window.confirm(`Cancel ${cp.current_high_bidder}'s bid of ${cp.current_high_bid} on ${cp.name}?`)) return;
+    setVoiding(true);
+    try {
+      const res = await api.post(`/admin/auction/${auctionId}/void-last-bid`);
+      toast.success(res.data.message);
+      refetch();
+    } catch (err) {
+      toast.error(err.response?.data?.error || "Couldn't cancel the bid");
+    } finally {
+      setVoiding(false);
+    }
+  };
 
   // One-shot completion toast, gated by localStorage (not component state) so
   // it survives a refresh/reconnect instead of firing again — is_complete
@@ -761,11 +782,18 @@ export default function AdminAuction() {
               </div>
             )}
 
+            <SoldMoment event={auction.last_event} clockOffset={clockOffset} canShare matchLabel={auction.match_label} />
             {auction.status === "active" && (
               <div className="card">
                 <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
                   <h2 className="font-black text-brand-ink text-lg">Running the auction</h2>
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-3 flex-wrap">
+                    <LiveStatus connection={connection} watching={auction.presence?.watching} dark={false} />
+                    <SoundToggle dark={false} />
+                    <Link to={`/auction/${auctionId}/tv`} target="_blank" rel="noopener noreferrer"
+                      className="flex items-center gap-1 text-xs py-1.5 px-3 min-h-[44px] rounded-xl border border-brand-navy text-brand-navy bg-white font-bold">
+                      <Tv size={15} /> TV screen
+                    </Link>
                     {auction.auto_release_category && (
                       auction.is_paused ? (
                         <button
@@ -811,6 +839,18 @@ export default function AdminAuction() {
                       {auction.current_player.deprioritized ? "Offered again — both captains passed on this player earlier. " : ""}
                       Bid {auction.current_player.current_high_bid}{auction.current_player.current_high_bidder ? ` · ${auction.current_player.current_high_bidder}` : " · nobody yet"}
                     </p>
+                    {auction.countdown && (
+                      <div className="mt-3">
+                        <BidClock countdown={auction.countdown} clockOffset={clockOffset}
+                          waitingOn={[auction.captain_a, auction.captain_b].find((c) => c?.captain_id === auction.countdown.waiting_on)?.name} />
+                      </div>
+                    )}
+                    {auction.current_player.current_high_bidder && (
+                      <button type="button" onClick={handleVoidLastBid} disabled={voiding}
+                        className="mt-3 min-h-[44px] px-3 rounded-xl bg-white/10 hover:bg-white/20 text-sm font-bold flex items-center gap-1.5 disabled:opacity-50">
+                        <Undo2 size={15} /> {voiding ? "Cancelling…" : `Cancel last bid (${auction.current_player.current_high_bidder} ${auction.current_player.current_high_bid})`}
+                      </button>
+                    )}
                   </div>
                 )}
 
