@@ -20,23 +20,33 @@ export default function SoldMoment({ event, clockOffset, size = "md", canShare =
   const seen = useRef(null);
   const [showing, setShowing] = useState(null);
 
+  // Hide after a few seconds. Tied to the overlay itself (not to incoming
+  // updates), so a stream of live updates can never keep it open.
   useEffect(() => {
-    if (!event?.id) return undefined;
+    if (!showing) return undefined;
+    const t = setTimeout(() => setShowing(null), SHOW_MS);
+    return () => clearTimeout(t);
+  }, [showing]);
+
+  // Keyed on the event id only: every live update brings a new `event`
+  // object for the same sale.
+  const eventId = event?.id;
+  useEffect(() => {
+    if (!eventId) return;
     if (seen.current === null) {
       // First render: only celebrate if it literally just happened.
       const age = Date.now() + (clockOffset?.current || 0) - Date.parse(event.at_iso || 0);
-      seen.current = event.id;
-      if (!(age >= 0 && age < FRESH_MS)) return undefined;
-    } else if (seen.current === event.id) {
-      return undefined;
+      seen.current = eventId;
+      if (!(age >= 0 && age < FRESH_MS)) return;
+    } else if (seen.current === eventId) {
+      return;
     }
-    seen.current = event.id;
+    seen.current = eventId;
     setShowing(event);
     if (event.kind === "unsold") playUnsold();
     else { playSold(); vibrate([60, 40, 60, 40, 220]); }
-    const t = setTimeout(() => setShowing(null), SHOW_MS);
-    return () => clearTimeout(t);
-  }, [event, clockOffset]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [eventId]);
 
   if (!showing) return null;
   const style = STYLES[showing.kind] || STYLES.sold;

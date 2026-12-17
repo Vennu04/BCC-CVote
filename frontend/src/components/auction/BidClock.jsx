@@ -42,6 +42,18 @@ export default function BidClock({ countdown, clockOffset, waitingOn, size = "md
   }, [secs, tick, countdown]);
 
   if (!countdown || left == null) return null;
+  if (size === "bar") {
+    // One line for the captain's sticky bid bar, which covers the big ring.
+    const hot = left <= 5 && countdown.kind !== "idle";
+    return (
+      <div role="timer" aria-label={`${secs} seconds left. ${clockCall(countdown, left)}`}
+        className={`flex items-center gap-2 rounded-xl px-3 py-1.5 text-sm font-bold ${hot ? "bg-[#fce8e6] text-[#a1251b]" : "bg-brand-ground text-brand-navy"}`}>
+        <span className={`font-display font-extrabold text-xl tabular-nums w-8 text-center ${hot ? "animate-urgent" : ""}`}>{secs}s</span>
+        <span className="font-display font-extrabold uppercase tracking-wide">{clockCall(countdown, left)}</span>
+        {waitingOn && countdown.kind !== "idle" && <span className="ml-auto text-xs font-semibold opacity-80">waiting on {waitingOn}</span>}
+      </div>
+    );
+  }
   const total = countdown.seconds || 1;
   const share = Math.max(0, Math.min(1, left / total));
   const urgent = left <= 5;

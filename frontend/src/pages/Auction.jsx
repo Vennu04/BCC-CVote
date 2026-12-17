@@ -615,6 +615,10 @@ export default function Auction() {
           <div className="sticky bottom-[calc(66px+env(safe-area-inset-bottom,0px))] lg:bottom-4 z-30 bg-white rounded-3xl shadow-soft-lg ring-1 ring-brand-line p-3.5">
                 {canBid ? (
                   <div className="space-y-2.5">
+                    {auction.countdown && (
+                      <BidClock size="bar" countdown={auction.countdown} clockOffset={clockOffset}
+                        waitingOn={auction.countdown.waiting_on === user?.id ? "you" : [auction.captain_a, auction.captain_b].find((c) => c?.captain_id === auction.countdown.waiting_on)?.name} />
+                    )}
                     {/* Points in plain words: every player starts at the base price for
                         free, and the purse only pays for going higher. */}
                     {myRemaining != null && (
