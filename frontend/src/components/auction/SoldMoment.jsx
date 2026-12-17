@@ -18,25 +18,33 @@ const STYLES = {
 // to share. Plays once per sale (keyed by the event id from the server).
 export default function SoldMoment({ event, clockOffset, size = "md", canShare = false, matchLabel, hidePrice = false }) {
   const seen = useRef(null);
+  const hideTimer = useRef(null);
   const [showing, setShowing] = useState(null);
 
+  useEffect(() => () => clearTimeout(hideTimer.current), []);
+
+  // Keyed on the event id only: every live update brings a new `event`
+  // object, and re-running on those used to cancel the hide timer, leaving
+  // the overlay stuck over the bid buttons until someone tapped Close.
+  const eventId = event?.id;
   useEffect(() => {
-    if (!event?.id) return undefined;
+    if (!eventId) return;
     if (seen.current === null) {
       // First render: only celebrate if it literally just happened.
       const age = Date.now() + (clockOffset?.current || 0) - Date.parse(event.at_iso || 0);
-      seen.current = event.id;
-      if (!(age >= 0 && age < FRESH_MS)) return undefined;
-    } else if (seen.current === event.id) {
-      return undefined;
+      seen.current = eventId;
+      if (!(age >= 0 && age < FRESH_MS)) return;
+    } else if (seen.current === eventId) {
+      return;
     }
-    seen.current = event.id;
+    seen.current = eventId;
     setShowing(event);
     if (event.kind === "unsold") playUnsold();
     else { playSold(); vibrate([60, 40, 60, 40, 220]); }
-    const t = setTimeout(() => setShowing(null), SHOW_MS);
-    return () => clearTimeout(t);
-  }, [event, clockOffset]);
+    clearTimeout(hideTimer.current);
+    hideTimer.current = setTimeout(() => setShowing(null), SHOW_MS);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [eventId]);
 
   if (!showing) return null;
   const style = STYLES[showing.kind] || STYLES.sold;

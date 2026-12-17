@@ -18,3 +18,14 @@ describe("clockCall", () => {
     expect(clockCall(null, 5)).toBeNull();
   });
 });
+
+import { render, screen } from "@testing-library/react";
+import BidClock from "./BidClock";
+
+describe("BidClock bar", () => {
+  it("shows seconds, the call and who must answer in one line", () => {
+    const ends = new Date(Date.now() + 10500).toISOString();
+    render(<BidClock size="bar" countdown={{ kind: "bid", seconds: 20, ends_at_iso: ends, waiting_on: "x" }} waitingOn="you" />);
+    expect(screen.getByRole("timer").textContent).toMatch(/11s.*Going once….*waiting on you/);
+  });
+});
