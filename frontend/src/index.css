@@ -228,3 +228,35 @@
 @media (min-width: 1024px) {
   body.has-shell { padding-left: 14rem; }
 }
+
+/* ── Live auction effects ─────────────────────────────────────────────── */
+@keyframes stamp-in {
+  0%   { transform: scale(2.6) rotate(-16deg); opacity: 0; }
+  55%  { transform: scale(0.92) rotate(-8deg); opacity: 1; }
+  100% { transform: scale(1) rotate(-8deg); opacity: 1; }
+}
+@keyframes rise-in {
+  0%   { transform: translateY(24px); opacity: 0; }
+  100% { transform: translateY(0); opacity: 1; }
+}
+@keyframes float-up {
+  0%   { transform: translateY(0) scale(0.7); opacity: 0; }
+  12%  { opacity: 1; }
+  100% { transform: translateY(-55vh) scale(1.35); opacity: 0; }
+}
+@keyframes bid-pop {
+  0%   { transform: scale(1.35); color: #c48f00; }
+  100% { transform: scale(1); }
+}
+@keyframes clock-urgent {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.45; }
+}
+.animate-stamp   { animation: stamp-in 0.55s cubic-bezier(.2,.9,.3,1.2) both; }
+.animate-rise    { animation: rise-in 0.4s ease-out 0.35s both; }
+.animate-float-up { animation: float-up 2.6s ease-out forwards; }
+.animate-bid-pop { animation: bid-pop 0.45s ease-out; display: inline-block; }
+.animate-urgent  { animation: clock-urgent 0.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .animate-stamp, .animate-rise, .animate-float-up, .animate-bid-pop, .animate-urgent { animation: none; }
+}

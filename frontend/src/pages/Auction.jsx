@@ -11,7 +11,12 @@ import AuctionChat from "../components/AuctionChat";
 import UpcomingPlayers, { NextUpStrip } from "../components/UpcomingPlayers";
 import { useAuth } from "../context/AuthContext";
 import { useAuction } from "../hooks/useAuction";
-import { Gavel, ThumbsDown, Trophy, Gift, FlaskConical, Bell, Zap, AlertTriangle, Check, Minus, Plus } from "lucide-react";
+import { Gavel, ThumbsDown, Trophy, Gift, FlaskConical, Bell, Zap, AlertTriangle, Check, Minus, Plus, Tv, Eye, RotateCcw } from "lucide-react";
+import BidClock from "../components/auction/BidClock";
+import SoldMoment from "../components/auction/SoldMoment";
+import AuctionSummary from "../components/auction/AuctionSummary";
+import { ReactionBar, FloatingReactions } from "../components/auction/Reactions";
+import { LiveStatus, OnlineDot, SoundToggle } from "../components/auction/LiveBits";
 import {
   playTurnAlertSound, vibrateTurnAlert, flashTabTitle,
   notificationsSupported, requestTurnNotificationPermission, showTurnNotification,
@@ -76,7 +81,7 @@ function AvailablePlayersPool({ auction }) {
   );
 }
 
-function CaptainCard({ summary, isYou, startingPrice }) {
+function CaptainCard({ summary, isYou, startingPrice, online }) {
   if (!summary) return null;
   // Once the auction is complete, prices/points are wiped from the API
   // response entirely (confidential) — points_remaining comes back null, so
@@ -85,7 +90,9 @@ function CaptainCard({ summary, isYou, startingPrice }) {
   return (
     <div className={`card !p-4 ${isYou ? "ring-2 ring-brand-navy" : ""}`}>
       <div className="flex items-center justify-between mb-1">
-        <h3 className="font-extrabold text-brand-ink">{summary.name}{isYou && " (You)"}</h3>
+        <h3 className="font-extrabold text-brand-ink flex items-center gap-2">
+          {online != null && <OnlineDot online={online} />}{summary.name}{isYou && " (You)"}
+        </h3>
         {!pricesHidden && (
           <span className="text-sm text-brand-muted">
             <span className="font-display font-extrabold text-2xl text-brand-navy">{summary.points_remaining}</span> pts left
@@ -154,7 +161,8 @@ export default function Auction() {
   const { user } = useAuth();
   const {
     auction, loading, error, blocked, bidding, dropping, freePicking, sendingChat,
-    placeBid, dropCurrentPlayer, freePick, sendChatMessage, refetch,
+    placeBid, dropCurrentPlayer, freePick, sendChatMessage, sendReaction, refetch,
+    connection, clockOffset,
   } = useAuction(id);
   const [amount, setAmount] = useState("");
   const [activePanel, setActivePanel] = useState("teams");
@@ -257,7 +265,11 @@ export default function Auction() {
       // change, so no toast here either. It's still fully visible in the
       // static Live Feed list below for anyone who wants to see why a
       // player disappeared.
-      const newEntries = feed.slice(feedBaselineRef.current).filter((b) => b.action !== "drop" && b.action !== "timeout_drop");
+      const added = feed.slice(feedBaselineRef.current);
+      added.filter((b) => b.action === "void").forEach((b) => {
+        toast(`Admin cancelled ${b.captain_name}'s bid of ${b.amount} on ${b.player_name}`, { icon: "↩️", duration: 5000 });
+      });
+      const newEntries = added.filter((b) => ["bid", "free_pick", "leftover_free"].includes(b.action));
       newEntries.forEach((b) => {
         const verb = b.action === "bid" ? `bid ${b.amount} on`
           : b.action === "free_pick" ? "free-picked"
@@ -418,7 +430,18 @@ export default function Auction() {
           </div>
           <CountdownBadge endsAtIso={auction.status === "active" ? auction.ends_at_iso : null} />
         </div>
+        <div className="max-w-3xl mx-auto px-4 pb-3 flex items-center gap-2 flex-wrap">
+          <LiveStatus connection={connection} watching={auction.presence?.watching} />
+          <span className="ml-auto flex items-center gap-2">
+            <SoundToggle />
+            <Link to={`/auction/${id}/tv`} className="min-h-[40px] px-3 rounded-xl bg-white/10 hover:bg-white/15 text-sm font-bold flex items-center gap-1.5">
+              <Tv size={16} /> TV screen
+            </Link>
+          </span>
+        </div>
       </div>
+      <SoldMoment event={auction.last_event} clockOffset={clockOffset} canShare={!auction.spectator} matchLabel={auction.match_label} />
+      <FloatingReactions reactions={auction.reactions} />
       <div className="max-w-3xl mx-auto px-4 py-4 space-y-3.5">
         {auction.status === "active" && <GroupProgress auction={auction} />}
         {needsMyTurn && (
@@ -443,6 +466,11 @@ export default function Auction() {
             <FlaskConical size={16} /> PRACTICE AUCTION — no real votes, budgets, or player stats are affected
           </div>
         )}
+        {auction.spectator && auction.status !== "completed" && (
+          <div className="flex items-center gap-2 bg-white text-brand-navy rounded-2xl px-4 py-3 text-sm font-bold shadow-soft">
+            <Eye size={16} className="shrink-0" /> You're watching live. Only the two captains bid — points stay private.
+          </div>
+        )}
         {auction.status === "pending" && (
           <div className="card text-center py-8 text-brand-muted font-semibold">Waiting for the admin to start the auction…</div>
         )}
@@ -456,17 +484,39 @@ export default function Auction() {
           <div className="rounded-3xl bg-white p-5 shadow-soft-lg ring-2 ring-brand-gold">
             {auction.current_player ? (
               <>
-                <CategoryTag category={auction.current_player.category} full />
+                <div className="flex items-center gap-2 flex-wrap">
+                  <CategoryTag category={auction.current_player.category} full />
+                  {auction.current_player.deprioritized && (
+                    <span className="inline-flex items-center gap-1 text-xs font-extrabold text-[#7a4f00] bg-[#fff3d1] rounded-full px-2.5 py-1"><RotateCcw size={12} /> Unsold round</span>
+                  )}
+                </div>
                 <h2 className="text-[30px] font-extrabold text-brand-ink leading-tight mt-2">{auction.current_player.name}</h2>
                 <div className="flex items-end justify-between gap-3 border-t border-brand-line mt-3 pt-3">
                   <span className="text-sm text-brand-muted font-bold">
-                    {auction.current_player.current_high_bidder ? `Top bid · ${auction.current_player.current_high_bidder}` : "Starting price"}
+                    {auction.current_player.current_high_bid == null
+                      ? (auction.current_player.current_high_bidder ? "Leading" : "No bid yet")
+                      : auction.current_player.current_high_bidder ? `Top bid · ${auction.current_player.current_high_bidder}` : "Starting price"}
                     {/* current_high_bid is the full price (base + extra) — only the extra
                         counts against anyone's 17-pt budget, so it's spelled out here too. */}
-                    <span className="block font-normal">{(auction.current_player.current_high_bid - auction.starting_price).toFixed(1)} extra points</span>
+                    {auction.current_player.current_high_bid != null && (
+                      <span className="block font-normal">{(auction.current_player.current_high_bid - auction.starting_price).toFixed(1)} extra points</span>
+                    )}
                   </span>
-                  <span className="font-display font-extrabold text-5xl leading-none text-brand-navy tabular-nums">{auction.current_player.current_high_bid}</span>
+                  {auction.current_player.current_high_bid != null ? (
+                    <span key={`${auction.current_player.current_high_bidder}:${auction.current_player.current_high_bid}`}
+                      className="font-display font-extrabold text-5xl leading-none text-brand-navy tabular-nums animate-bid-pop">{auction.current_player.current_high_bid}</span>
+                  ) : (
+                    <span key={auction.current_player.current_high_bidder || "open"} className="font-display font-extrabold text-3xl leading-none text-brand-navy animate-bid-pop">
+                      {auction.current_player.current_high_bidder || "Open"}
+                    </span>
+                  )}
                 </div>
+                {auction.countdown && (
+                  <div className="border-t border-brand-line mt-3 pt-3 text-brand-navy">
+                    <BidClock countdown={auction.countdown} clockOffset={clockOffset} tick={isParticipant}
+                      waitingOn={auction.countdown.waiting_on === user?.id ? "you" : [auction.captain_a, auction.captain_b].find((c) => c?.captain_id === auction.countdown.waiting_on)?.name} />
+                  </div>
+                )}
               </>
             ) : (
               <p className="text-brand-muted text-sm font-semibold text-center py-3">Waiting for the next player to come up…</p>
@@ -502,6 +552,12 @@ export default function Auction() {
           </div>
         )}
 
+        {auction.status === "completed" && <AuctionSummary auction={auction} />}
+
+        {auction.status !== "completed" && (
+          <div className="flex justify-center overflow-x-auto scroll-touch"><ReactionBar onReact={sendReaction} /></div>
+        )}
+
         {auction.status !== "completed" && <FairnessBanner />}
 
         <div ref={panelTabsRef} className="flex gap-1 bg-white rounded-2xl shadow-soft p-1 overflow-x-auto scroll-touch scroll-mt-20" role="tablist">
@@ -516,8 +572,10 @@ export default function Auction() {
 
         {panel === "teams" && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <CaptainCard summary={auction.captain_a} isYou={auction.captain_a?.captain_id === user?.id} startingPrice={auction.starting_price} />
-          <CaptainCard summary={auction.captain_b} isYou={auction.captain_b?.captain_id === user?.id} startingPrice={auction.starting_price} />
+          <CaptainCard summary={auction.captain_a} isYou={auction.captain_a?.captain_id === user?.id} startingPrice={auction.starting_price}
+            online={auction.status === "completed" ? null : !!auction.presence?.captain_a_online} />
+          <CaptainCard summary={auction.captain_b} isYou={auction.captain_b?.captain_id === user?.id} startingPrice={auction.starting_price}
+            online={auction.status === "completed" ? null : !!auction.presence?.captain_b_online} />
           </div>
         )}
         {panel === "pool" && (hasQueue
@@ -534,8 +592,10 @@ export default function Auction() {
               {(auction.bid_feed || []).map((b, i) => (
                 <div key={i} className="text-sm bg-brand-ground rounded-xl px-3 py-2">
                   <span className="font-semibold">{b.captain_name}</span>{" "}
-                  {b.action === "bid" && <>bid <strong>{b.amount}</strong> on {b.player_name}</>}
-                  {b.action === "drop" && <>passed on {b.player_name}</>}
+                  {b.action === "bid" && <>bid {b.amount != null && <strong>{b.amount} </strong>}on {b.player_name}</>}
+                  {b.action === "drop" && <>passed on {b.player_name}{b.auto && " (time ran out)"}</>}
+                  {b.action === "void" && <>— bid{b.amount != null && <> of <strong>{b.amount}</strong></>} on {b.player_name} cancelled by admin</>}
+                  {b.action === "voided_bid" && <>bid {b.amount != null && <s>{b.amount}</s>} on {b.player_name} (cancelled)</>}
                   {b.action === "leftover_free" && <>got {b.player_name} free (the other half was full)</>}
                   {b.action === "free_pick" && <>free-picked {b.player_name} (opponent's purse drained)</>}
                   {b.action === "timeout_drop" && <>{b.player_name} — no bid or drop within {auction.release_timeout_seconds || 30}s, moved to the back of the category</>}
@@ -561,7 +621,9 @@ export default function Auction() {
                       <div>
                         <div className="flex items-baseline justify-between text-sm">
                           <span className="text-brand-muted"><span className="font-display font-extrabold text-2xl text-brand-navy">{myRemaining}</span> of {auction.points_budget} points left</span>
-                          <span className="text-brand-muted">this bid uses {Math.max(0, (parseFloat(amount) || 0) - auction.starting_price).toFixed(1)}</span>
+                          <span className="text-brand-muted text-right">this bid uses {Math.max(0, (parseFloat(amount) || 0) - auction.starting_price).toFixed(1)}
+                            {myMaxBid != null && <span className="block text-xs">you can bid up to <b className="text-brand-navy">{myMaxBid}</b></span>}
+                          </span>
                         </div>
                         <div className="h-2.5 rounded-full bg-brand-ground overflow-hidden mt-1">
                           <div className="h-full rounded-full bg-brand-gold" style={{ width: `${Math.max(0, Math.min(100, (myRemaining / auction.points_budget) * 100))}%` }} />

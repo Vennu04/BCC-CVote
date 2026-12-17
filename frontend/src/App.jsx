@@ -23,6 +23,7 @@ const Me = lazy(() => import("./pages/Me"));
 const AuctionHome = lazy(() => import("./pages/AuctionHome"));
 const Schedule = lazy(() => import("./pages/Schedule"));
 const Auction = lazy(() => import("./pages/Auction"));
+const AuctionTV = lazy(() => import("./pages/AuctionTV"));
 const VotesInsights = lazy(() => import("./pages/admin/AdminDashboard"));
 const AdminsPage = lazy(() => import("./pages/admin/Admins"));
 const SettingsPage = lazy(() => import("./pages/admin/Settings"));
@@ -82,6 +83,7 @@ export default function App() {
           <Route path="/auction"         element={<VoterRoute><AuctionHome /></VoterRoute>} />
           <Route path="/schedule"        element={<ProtectedRoute><Schedule /></ProtectedRoute>} />
           <Route path="/auction/:id"     element={<ProtectedRoute><Auction /></ProtectedRoute>} />
+          <Route path="/auction/:id/tv"  element={<ProtectedRoute><AuctionTV /></ProtectedRoute>} />
 
           {/* Manage hubs */}
           <Route path="/manage"                     element={<AdminRoute><ThisWeek /></AdminRoute>} />

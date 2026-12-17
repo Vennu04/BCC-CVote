@@ -1,8 +1,12 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import api from "../utils/api";
 import toast from "react-hot-toast";
+import { readAuctionStream } from "../utils/liveStream";
 
 const POLL_INTERVAL_MS = 2500;
+// After a failed live stream, refresh by polling for this long, then try the
+// stream again.
+const STREAM_RETRY_MS = 30000;
 
 export function useAuction(auctionId) {
   const [auction, setAuction] = useState(null);
@@ -18,12 +22,20 @@ export function useAuction(auctionId) {
   const [freePicking, setFreePicking] = useState(null);
   const [sendingChat, setSendingChat] = useState(false);
   const hasLoadedOnce = useRef(false);
+  // "live" while the push stream is connected, "polling" while falling back.
+  const [connection, setConnection] = useState("connecting");
+  // Server clock minus this device's clock, so countdowns agree on every phone.
+  const clockOffset = useRef(0);
+  const receive = useCallback((data) => {
+    if (data?.server_now_iso) clockOffset.current = Date.parse(data.server_now_iso) - Date.now();
+    setAuction(data);
+  }, []);
 
   const fetchAuction = useCallback(async () => {
     if (!auctionId) return;
     try {
       const res = await api.get(`/auction/${auctionId}`);
-      setAuction(res.data);
+      receive(res.data);
       setError(false);
       hasLoadedOnce.current = true;
     } catch (err) {
@@ -42,17 +54,63 @@ export function useAuction(auctionId) {
     } finally {
       setLoading(false);
     }
-  }, [auctionId]);
+  }, [auctionId, receive]);
 
   useEffect(() => { fetchAuction(); }, [fetchAuction]);
 
-  // Live sync via short-interval polling — plenty for just 2 captains bidding at
-  // once, and needs no WebSocket infra on top of the existing plain Flask/gunicorn stack.
+  // Live sync: a pushed stream of updates (instant for everyone), falling
+  // back to polling every 2.5 s whenever the stream can't be opened, and
+  // trying the stream again every 30 s.
   useEffect(() => {
-    if (!auctionId || blocked) return;
-    const interval = setInterval(fetchAuction, POLL_INTERVAL_MS);
-    return () => clearInterval(interval);
-  }, [auctionId, fetchAuction, blocked]);
+    if (!auctionId || blocked) return undefined;
+    let stopped = false;
+    let controller = null;
+    let poll = null;
+    let retry = null;
+
+    const startPolling = () => {
+      if (stopped) return;
+      setConnection("polling");
+      if (!poll) poll = setInterval(fetchAuction, POLL_INTERVAL_MS);
+      retry = setTimeout(connect, STREAM_RETRY_MS);
+    };
+    const stopPolling = () => { clearInterval(poll); poll = null; };
+
+    async function connect() {
+      if (stopped) return;
+      if (typeof ReadableStream === "undefined" || typeof TextDecoder === "undefined") return startPolling();
+      controller = new AbortController();
+      let gotData = false;
+      try {
+        await readAuctionStream(auctionId, {
+          signal: controller.signal,
+          onAuction: (data) => {
+            if (!gotData) { gotData = true; stopPolling(); setConnection("live"); }
+            receive(data);
+          },
+          onGone: () => { stopped = true; setBlocked("not_found"); },
+        });
+        // Normal end (the server closes streams every few minutes) — reconnect.
+        if (!stopped) setTimeout(connect, gotData ? 0 : 3000);
+      } catch (err) {
+        if (stopped || err.name === "AbortError") return;
+        if (err.status === 401) {
+          sessionStorage.removeItem("bcc_token");
+          sessionStorage.removeItem("bcc_user");
+          window.location.href = "/login";
+          return;
+        }
+        startPolling();
+      }
+    }
+    connect();
+    return () => {
+      stopped = true;
+      controller?.abort();
+      stopPolling();
+      clearTimeout(retry);
+    };
+  }, [auctionId, fetchAuction, blocked, receive]);
 
   const placeBid = async (amount) => {
     // Same lesson as dropCurrentPlayer below: a successful bid used to give
@@ -134,8 +192,17 @@ export function useAuction(auctionId) {
     }
   };
 
+  const sendReaction = async (emoji) => {
+    try {
+      await api.post(`/auction/${auctionId}/react`, { emoji });
+    } catch (err) {
+      if (err.response?.status === 429) toast("Easy — one reaction at a time 🙂");
+    }
+  };
+
   return {
     auction, loading, error, blocked, bidding, dropping, freePicking, sendingChat,
-    placeBid, dropCurrentPlayer, freePick, sendChatMessage, refetch: fetchAuction,
+    placeBid, dropCurrentPlayer, freePick, sendChatMessage, sendReaction, refetch: fetchAuction,
+    connection, clockOffset,
   };
 }
