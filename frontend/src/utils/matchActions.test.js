@@ -36,8 +36,24 @@ describe("matchActions", () => {
     expect(byKey(a, "players").disabled).toBe(true);
   });
 
-  it("played match: nothing to do for admins", () => {
-    expect(matchActions({ ...base, date: "2026-12-01", result: "A won" }, { staff: true, today })).toEqual([]);
+  it("played match with a result: nothing to do for admins", () => {
+    expect(matchActions({ ...base, date: "2026-12-01", result: "A won", match_slot_id: "s1" }, { staff: true, today })).toEqual([]);
+  });
+
+  it("match day after the auction: admin can call it off and reschedule", () => {
+    const f = { ...base, date: today, match_slot_id: "s1", auction_id: "a1", auction_status: "completed" };
+    expect(byKey(matchActions(f, { staff: true, today }), "calloff")).toMatchObject({ label: "Call off & reschedule" });
+  });
+
+  it("past match without a result can still be called off — nothing else", () => {
+    const f = { ...base, date: "2026-12-10", match_slot_id: "s1", auction_id: "a1", auction_status: "completed" };
+    expect(keys(matchActions(f, { staff: true, today }))).toEqual(["calloff"]);
+  });
+
+  it("no call-off while the auction is running, and never for players", () => {
+    const live = { ...base, date: today, match_slot_id: "s1", auction_id: "a1", auction_status: "active" };
+    expect(keys(matchActions(live, { staff: true, today }))).not.toContain("calloff");
+    expect(keys(matchActions({ ...base, date: today, match_slot_id: "s1" }, { today }))).not.toContain("calloff");
   });
 
   it("captain of either team can suggest dates; other players get nothing", () => {

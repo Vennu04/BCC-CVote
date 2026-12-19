@@ -4,6 +4,7 @@ import { useAuth } from "../context/AuthContext";
 import { isStaff } from "../utils/roles";
 import { matchActions } from "../utils/matchActions";
 import MatchActionsSheet from "../components/MatchActionsSheet";
+import CallOffDialog from "../components/CallOffDialog";
 import api from "../utils/api";
 import { LoadingState } from "../components/LoadingState";
 import TeamCrest, { TeamsVs } from "../components/TeamCrest";
@@ -25,6 +26,7 @@ export function TournamentView({ view }) {
   const GROUPS = tournament?.groups || ["A", "B", "C"];
   const { user } = useAuth();
   const [open, setOpen] = useState(null); // fixture whose actions are showing
+  const [callingOff, setCallingOff] = useState(null);
   const closeSheet = useCallback(() => setOpen(null), []);
 
   useEffect(() => { api.get("/tournaments").then((r) => setTournaments(r.data.tournaments || [])).catch(() => {}); }, []);
@@ -140,7 +142,9 @@ export function TournamentView({ view }) {
       <FixtureSection title="Upcoming" items={upcoming} empty="No upcoming matches scheduled." actionsFor={actionsFor} onOpen={setOpen} />
       <FixtureSection title="Results" items={results} actionsFor={actionsFor} onOpen={setOpen} />
       <FixtureSection title="Not scheduled yet" items={tbd} actionsFor={actionsFor} onOpen={setOpen} />
-      {open && <MatchActionsSheet fixture={open} actions={actionsFor(open)} onClose={closeSheet} />}
+      {open && <MatchActionsSheet fixture={open} actions={actionsFor(open)} onClose={closeSheet}
+        onAction={(key) => { if (key === "calloff") { setCallingOff(open); setOpen(null); } }} />}
+      {callingOff && <CallOffDialog fixture={callingOff} onClose={() => setCallingOff(null)} onDone={() => { setCallingOff(null); fetchData(); }} />}
     </>
   );
 }
@@ -180,6 +184,10 @@ function FixtureCard({ f, tappable, onOpen }) {
       <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-brand-muted">
         {f.venue && <span className="flex items-center gap-1"><MapPin size={12} /> {f.venue}</span>}
         {f.result && <span className="text-pitch-700 font-semibold">{f.result}</span>}
+        {!f.result && f.called_off?.length > 0 && (() => {
+          const last = f.called_off[f.called_off.length - 1];
+          return <span className="text-[#a1251b] font-semibold">Called off {last.date ? formatDateDisplay(last.date) : ""} · {last.reason}{f.called_off.length > 1 ? ` (${f.called_off.length}×)` : ""}</span>;
+        })()}
         {tappable && <span className="ml-auto flex items-center gap-0.5 font-bold text-brand-navy">Options <ChevronRight size={14} /></span>}
       </div>
     </>

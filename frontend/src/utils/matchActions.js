@@ -35,6 +35,14 @@ export function matchActions(f, { staff = false, captainTeamIds = [], today }) {
     if (f.match_slot_id && inHorizon) out.push({ key: "thisweek", label: "Open in This week", to: `/manage?slot=${f.match_slot_id}` });
   }
 
+  // Match day and not enough players (or rain): call it off and play it
+  // another day. Also for a past match with no result yet. Not while its
+  // auction is still running.
+  if (staff && f.date && !f.result && f.match_slot_id && !live) {
+    out.push({ key: "calloff", label: "Call off & reschedule", danger: true,
+      note: "Couldn't play? Put it back in its group for a new date." });
+  }
+
   const myMatch = captainTeamIds.includes(f.team1_id) || captainTeamIds.includes(f.team2_id);
   if (!staff && myMatch && !played && !f.auction_id) {
     out.push({ key: "suggest", label: "Suggest match dates", to: `/schedule?fixture=${f.id}` });
