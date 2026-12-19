@@ -3,7 +3,9 @@ import { Check, Search } from "lucide-react";
 
 // Big-tap tick list used everywhere people are marked in bulk. `selected` is
 // a Set of ids kept by the parent, so filtering never loses a tick.
-export default function CheckboxList({ items, selected, onChange, countLabel = "ticked", renderExtra, disabled, emptyText = "Nobody here." }) {
+// renderNoMatch(query): what to offer when a typed name matches nobody
+// (e.g. adding that person as a new player).
+export default function CheckboxList({ items, selected, onChange, countLabel = "ticked", renderExtra, disabled, emptyText = "Nobody here.", renderNoMatch }) {
   const [filter, setFilter] = useState("");
   const shown = useMemo(() => {
     const q = filter.trim().toLowerCase();
@@ -37,7 +39,12 @@ export default function CheckboxList({ items, selected, onChange, countLabel = "
           <button type="button" className={TOOL} disabled={disabled || !shown.length} onClick={() => setMany(shown, false)}>{filter.trim() ? "Clear shown" : "Clear all"}</button>
         </div>
       </div>
-      {shown.length === 0 ? <p className="p-4 text-brand-muted">{filter.trim() ? `No one matches “${filter.trim()}”.` : emptyText}</p> : (
+      {shown.length === 0 ? (
+        <div className="p-4">
+          <p className="text-brand-muted">{filter.trim() ? `No one matches “${filter.trim()}”.` : emptyText}</p>
+          {filter.trim() && renderNoMatch && <div className="mt-3">{renderNoMatch(filter.trim())}</div>}
+        </div>
+      ) : (
         <ul className="divide-y divide-brand-line">
           {shown.map((i) => {
             const on = selected.has(i.id);

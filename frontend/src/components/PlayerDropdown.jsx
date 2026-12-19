@@ -6,7 +6,7 @@ import { ChevronDown, X } from "lucide-react";
 
 // "Pick players ▾" — opens a list of everyone to tick, narrowed by name, by
 // usual group and by what they've said. Ticks go straight to the parent.
-export default function PlayerDropdown({ label, people, selected, onChange, renderExtra, views = [], viewOf, disabled }) {
+export default function PlayerDropdown({ label, people, selected, onChange, renderExtra, views = [], viewOf, disabled, renderNoMatch }) {
   const [open, setOpen] = useState(false);
   const [group, setGroup] = useState("");
   const [view, setView] = useState("all");
@@ -45,7 +45,7 @@ export default function PlayerDropdown({ label, people, selected, onChange, rend
                 {views.map(([key, text]) => <option key={key} value={key}>{text} ({people.filter((p) => viewOf(p) === key).length})</option>)}
               </select>
             </div>
-            <div className="flex-1 overflow-y-auto px-4"><CheckboxList items={items} selected={selected} onChange={onChange} countLabel="in" renderExtra={renderExtra} /></div>
+            <div className="flex-1 overflow-y-auto px-4"><CheckboxList items={items} selected={selected} onChange={onChange} countLabel="in" renderExtra={renderExtra} renderNoMatch={renderNoMatch} /></div>
             <div className="p-4 safe-bottom"><button type="button" onClick={() => setOpen(false)} className="w-full min-h-[56px] rounded-2xl bg-brand-gold text-brand-navy font-extrabold text-lg">Done · {selected.size} in</button></div>
           </div>
         </div>

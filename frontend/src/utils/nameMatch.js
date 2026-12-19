@@ -4,7 +4,12 @@
 const clean = (s) => s.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase()
   .replace(/\([^)]*\)/g, " ").replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
 
-const cleanLine = (line) => clean(line.replace(/^\s*(?:\d+\s*[.):\-]?|[-*•])\s*/u, ""));
+const LEAD = /^\s*(?:\d+\s*[.):\-]?|[-*•])\s*/u;
+const cleanLine = (line) => clean(line.replace(LEAD, ""));
+
+// A pasted line as a name to save, capitals kept: "2) Pant (late) ✅" → "Pant".
+export const pastedName = (line) => line.replace(LEAD, "").replace(/\([^)]*\)/g, " ")
+  .replace(/[^\p{L}\p{N}\s.'-]/gu, " ").replace(/\s+/g, " ").trim();
 
 export function matchNames(text, people) {
   const index = people.map((p) => ({ p, name: clean(p.name), code: clean(p.team_code || ""), words: clean(p.name).split(" ") }));
