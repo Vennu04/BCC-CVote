@@ -8,8 +8,9 @@ import { LoadingState } from "../../../components/LoadingState";
 import { Shell, Question, Big, BigLink, Card } from "../../../components/Guided";
 import { CATEGORY_ORDER } from "../../../utils/categories";
 import { groupName } from "../../../utils/week";
-import { matchNames } from "../../../utils/nameMatch";
+import { matchNames, pastedName } from "../../../utils/nameMatch";
 import { ClipboardPaste, UserPlus, X } from "lucide-react";
+import QuickAddPlayer from "../../../components/QuickAddPlayer";
 
 const VIEWS = [["available", "In"], ["none", "No answer"], ["not_available", "Out"]];
 
@@ -42,6 +43,7 @@ export default function PlayingStep({ match, reload }) {
     return setDraft((d) => ({ ...d, ...Object.fromEntries(ids.map((id) => [id, what === "out" ? "not_available" : null])) }));
   };
   const setAnswer = (id, answer) => setDraft((d) => ({ ...d, [id]: answer }));
+  const addedNew = async (p) => { await load(); setAnswer(p.id, "available"); };
   useEffect(() => {
     if (!unsaved) return undefined;
     const warn = (e) => { e.preventDefault(); e.returnValue = ""; };
@@ -91,6 +93,7 @@ export default function PlayingStep({ match, reload }) {
       <div className="mb-3">
         <PlayerDropdown label={`Pick players · ${inPool.length} in`} people={items} selected={selected} onChange={onTicks} disabled={saving || locked}
           views={VIEWS} viewOf={(p) => answerOf(p) || "none"}
+          renderNoMatch={(q) => <QuickAddPlayer key={q} initialName={q} onAdded={addedNew} />}
           renderExtra={(p) => {
             const out = answerOf(p) === "not_available";
             return <button type="button" aria-pressed={out} onClick={() => setAnswer(p.id, out ? null : "not_available")}
@@ -104,8 +107,8 @@ export default function PlayingStep({ match, reload }) {
           <button type="button" className="min-h-[52px] rounded-2xl bg-white shadow-soft font-bold text-brand-navy flex items-center justify-center gap-2" onClick={() => setPanel(panel === "new" ? null : "new")}><UserPlus size={18} /> New player</button>
         </div>
       )}
-      {panel === "paste" && <PasteList people={people} onFound={(list) => setDraft((d) => ({ ...d, ...Object.fromEntries(list.map((p) => [p.id, "available"])) }))} onClose={() => setPanel(null)} />}
-      {panel === "new" && <NewPlayer onClose={() => setPanel(null)} onAdded={async (p) => { await load(); setAnswer(p.id, "available"); }} />}
+      {panel === "paste" && <PasteList people={people} onFound={(list) => setDraft((d) => ({ ...d, ...Object.fromEntries(list.map((p) => [p.id, "available"])) }))} onAdded={addedNew} onClose={() => setPanel(null)} />}
+      {panel === "new" && <NewPlayer onClose={() => setPanel(null)} onAdded={addedNew} />}
 
       <div className="flex flex-wrap gap-1.5 mb-3" aria-label="Players in each group" aria-live="polite">
         {[...CATEGORY_ORDER, null].map((cat) => {
@@ -134,9 +137,10 @@ export default function PlayingStep({ match, reload }) {
   );
 }
 
-function PasteList({ people, onFound, onClose }) {
+function PasteList({ people, onFound, onAdded, onClose }) {
   const [text, setText] = useState("");
   const [result, setResult] = useState(null);
+  const [adding, setAdding] = useState(null); // index of the name being added as new
   const find = () => { const r = matchNames(text, people); onFound(r.found); setResult(r); };
   const choose = (i, p) => { onFound([p]); setResult((r) => ({ found: [...r.found, p], unsure: r.unsure.filter((_, n) => n !== i) })); };
   return (
@@ -152,10 +156,21 @@ function PasteList({ people, onFound, onClose }) {
           <p className="font-bold text-pitch-700">{result.found.length} ticked — check the list below, then Save.</p>
           {result.unsure.map((u, i) => (
             <div key={`${u.text}-${i}`} className="mt-3">
-              <p className="font-bold text-brand-ink">“{u.text}” — {u.candidates.length ? "which one?" : "not on the player list (use New player)"}</p>
+              <p className="font-bold text-brand-ink">“{u.text}” — {u.candidates.length ? "which one?" : "not on the player list"}</p>
               <div className="flex flex-wrap gap-2 mt-1">
                 {u.candidates.map((p) => <button key={p.id} type="button" onClick={() => choose(i, p)} className="min-h-[44px] px-3 rounded-xl bg-[#fff3d1] text-[#7a4f00] font-bold">{p.name} ({p.team_code})</button>)}
+                {adding !== i && (
+                  <button type="button" onClick={() => setAdding(i)} className="min-h-[44px] px-3 rounded-xl border-2 border-brand-navy text-brand-navy font-bold inline-flex items-center gap-1.5">
+                    <UserPlus size={16} /> {u.candidates.length ? "None of these — add as new" : "Add as new player"}
+                  </button>
+                )}
               </div>
+              {adding === i && (
+                <div className="mt-2">
+                  <QuickAddPlayer initialName={pastedName(u.text)} autoFocus onCancel={() => setAdding(null)}
+                    onAdded={async (p) => { await onAdded(p); }} />
+                </div>
+              )}
             </div>
           ))}
         </div>
@@ -165,36 +180,12 @@ function PasteList({ people, onFound, onClose }) {
 }
 
 function NewPlayer({ onAdded, onClose }) {
-  const [name, setName] = useState("");
-  const [category, setCategory] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState(null);
-  const add = async () => {
-    setBusy(true);
-    try {
-      const res = await api.post("/admin/players", { name, auto_code: true, auction_category: category });
-      setDone({ name: res.data.player.name, code: res.data.player.team_code, password: res.data.default_password });
-      setName(""); setCategory("");
-      await onAdded(res.data.player);
-    } catch (err) {
-      toast.error(err.response?.data?.error || "Couldn't add the player");
-    } finally {
-      setBusy(false);
-    }
-  };
   return (
     <Card>
-      <div className="flex items-center justify-between mb-2">
-        <h3 className="font-extrabold text-brand-ink">Add a new player</h3>
+      <div className="flex justify-end -mb-2">
         <button type="button" onClick={onClose} aria-label="Close" className="min-w-[44px] min-h-[44px] grid place-items-center"><X size={18} /></button>
       </div>
-      <input className="input-field min-h-[48px] mb-3" placeholder="Player's name" aria-label="Player's name" value={name} onChange={(e) => setName(e.target.value)} />
-      <div className="grid grid-cols-2 gap-2" role="group" aria-label="Usual group">
-        {CATEGORY_ORDER.map((c) => <button key={c} type="button" aria-pressed={category === c} onClick={() => setCategory(c)}
-          className={`min-h-[48px] rounded-xl border-2 font-bold text-sm ${category === c ? "border-brand-navy bg-[#eef2f8]" : "border-brand-line"}`}>{groupName(c)}</button>)}
-      </div>
-      <Big onClick={add} disabled={busy || !name.trim() || !category}>{busy ? "Adding…" : "Add and tick"}</Big>
-      {done && <p className="mt-3 font-bold text-pitch-700">{done.name} added and ticked — remember to Save. Login {done.code}, password {done.password} (they choose a new one at first login).</p>}
+      <QuickAddPlayer onAdded={onAdded} autoFocus />
     </Card>
   );
 }

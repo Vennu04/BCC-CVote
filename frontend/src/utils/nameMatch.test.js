@@ -25,3 +25,13 @@ describe("matching a pasted WhatsApp list", () => {
     expect(r.unsure).toEqual([{ text: "Zorro", candidates: [] }]);
   });
 });
+
+import { pastedName } from "./nameMatch";
+
+describe("pastedName", () => {
+  it("keeps the name, drops numbering, notes and emoji", () => {
+    expect(pastedName("2) Pant (late) ✅")).toBe("Pant");
+    expect(pastedName("10. Kiran Kumar")).toBe("Kiran Kumar");
+    expect(pastedName("• D'Souza 🏏")).toBe("D'Souza");
+  });
+});
