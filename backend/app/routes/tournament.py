@@ -165,12 +165,15 @@ def _sync_match_slot_and_window(fixture, team1, team2, voting_opens_at=None):
         slot = mongo.db.match_slots.find_one({"_id": slot_oid})
     if slot:
         window = mongo.db.voting_windows.find_one({"slot_id": str(slot["_id"]), "is_active": True})
-        if window and mongo.db.auctions.find_one({"window_id": str(window["_id"])}):
+        if window and window.get("is_cancelled"):
+            # A called-off match: scheduling it again starts a fresh window
+            # (fresh votes, fresh auction) — checked BEFORE the auction rule,
+            # or a match called off after its auction could never move.
+            window = None
+        elif window and mongo.db.auctions.find_one({"window_id": str(window["_id"])}):
             raise ScheduleError(
                 "An auction already exists for this match — its date/time can no longer be changed", 409
             )
-        if window and window.get("is_cancelled"):
-            window = None  # a cancelled match is called off; scheduling it again starts a fresh window
 
     if voting_opens_at is not None:
         opens_at = voting_opens_at
@@ -201,7 +204,7 @@ def _sync_match_slot_and_window(fixture, team1, team2, voting_opens_at=None):
         "team_b_id": str(team2["_id"]), "team_b_name": team2["name"],
     }
     if slot:
-        mongo.db.match_slots.update_one({"_id": slot["_id"]}, {"$set": slot_fields})
+        mongo.db.match_slots.update_one({"_id": slot["_id"]}, {"$set": {**slot_fields, "is_active": True}})
         slot_id = slot["_id"]
     else:
         last_slot = mongo.db.match_slots.find_one(sort=[("slot_number", -1)])
@@ -319,6 +322,7 @@ def _fixture_to_dict(f, teams_by_id, schedule=None):
         "venue": f.get("venue"),
         "result": f.get("result"),
         "match_slot_id": f.get("match_slot_id"),
+        "called_off": f.get("called_off") or [],
         **(schedule or {}),
     }
 
@@ -562,6 +566,74 @@ def update_fixture(fixture_id):
     if updates:
         mongo.db.tournament_fixtures.update_one({"_id": fixture_oid}, {"$set": updates})
     return jsonify({"success": True, "match_slot_id": match_slot_id})
+
+
+@tournament_bp.route("/admin/tournament/fixtures/<fixture_id>/call-off", methods=["POST"])
+@admin_required
+def call_off_fixture(fixture_id):
+    """Match day, not enough players (or rain…): call the match off so it can
+    be played another day. Body: {"reason": str}.
+
+    - Attendance marked for that day is taken back (the match never
+      happened), moving everyone's totals by exactly what was added.
+    - The voting window is marked cancelled and retired; a completed auction
+      stays as history, flagged called_off. Rescheduling starts a fresh
+      window — fresh votes and a fresh auction (_sync_match_slot_and_window).
+    - The fixture goes back to "Not scheduled yet" in the same group, with
+      the called-off date and reason kept in its history.
+    Works after the auction too, and for a match already cancelled with
+    Voting windows › Cancel Match."""
+    from .match_day import _record
+    fixture_oid = _object_id(fixture_id)
+    fixture = mongo.db.tournament_fixtures.find_one({"_id": fixture_oid}) if fixture_oid else None
+    if not fixture:
+        return jsonify({"error": "Fixture not found"}), 404
+    tour = mongo.db.tournaments.find_one({"_id": fixture.get("tournament_id")})
+    if tour:
+        require_editable(tour)
+    reason = " ".join(((request.get_json(silent=True) or {}).get("reason") or "").split())
+    if not reason:
+        return jsonify({"error": "Say why the match is called off"}), 400
+    if len(reason) > 200:
+        return jsonify({"error": "Keep the reason under 200 characters"}), 400
+    if fixture.get("result"):
+        return jsonify({"error": "This match already has a result"}), 400
+    if not fixture.get("date"):
+        return jsonify({"error": "This match isn't scheduled"}), 400
+
+    slot_id = fixture.get("match_slot_id")
+    window = mongo.db.voting_windows.find_one({"slot_id": slot_id, "is_active": True}) if slot_id else None
+    if window and mongo.db.auctions.find_one({"window_id": str(window["_id"]), "status": {"$in": ["pending", "active"]}}):
+        return jsonify({"error": "The auction for this match is still open — finish or cancel it first"}), 409
+
+    admin, now = get_current_user(), utcnow()
+    reversed_count = 0
+    if window:
+        wid = str(window["_id"])
+        for credit in list(mongo.db.attendance_credits.find({"slot_id": slot_id, "window_id": wid})):
+            key = {"slot_id": slot_id, "window_id": wid, "user_id": credit["user_id"]}
+            reversed_count += 1 if _record(key, None, admin, now) else 0
+        mongo.db.voting_windows.update_one({"_id": window["_id"]}, {"$set": {
+            "is_cancelled": True, "is_active": False, "cancel_reason": window.get("cancel_reason") or reason,
+            "cancelled_at": window.get("cancelled_at") or now, "closes_at": min(window["closes_at"], now),
+        }})
+        mongo.db.auctions.update_many({"window_id": wid, "status": "completed"}, {"$set": {
+            "called_off": True, "called_off_at": now, "called_off_reason": reason,
+        }})
+    if _object_id(slot_id):
+        mongo.db.match_slots.update_one({"_id": _object_id(slot_id)}, {"$set": {"is_active": False}})
+
+    entry = {"date": fixture.get("date"), "time": fixture.get("time"), "reason": reason,
+             "at": now.isoformat() + "Z", "by": admin.get("name", "Admin")}
+    mongo.db.tournament_fixtures.update_one({"_id": fixture_oid}, {
+        "$set": {"date": None, "time": None, "end_time": None},
+        "$push": {"called_off": entry},
+    })
+    log_action(admin["_id"], "call_off", "tournament_fixture", fixture_id,
+               old_value={"date": fixture.get("date"), "time": fixture.get("time")},
+               new_value={"reason": reason, "attendance_reversed": reversed_count})
+    return jsonify({"message": "Match called off — it's back in its group to be scheduled again",
+                    "attendance_reversed": reversed_count, "fixture_id": fixture_id})
 
 
 @tournament_bp.route("/admin/tournament/fixtures/<fixture_id>", methods=["DELETE"])
