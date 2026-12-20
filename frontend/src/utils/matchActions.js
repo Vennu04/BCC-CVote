@@ -43,6 +43,16 @@ export function matchActions(f, { staff = false, captainTeamIds = [], today }) {
       note: "Couldn't play? Put it back in its group for a new date." });
   }
 
+  // Played: close it with its result. From match day on, once the auction is
+  // done (or there never was one). A closed match can have its result
+  // changed or be reopened.
+  if (staff && f.result) {
+    out.push({ key: "close", label: "Change result or reopen", note: f.result });
+  } else if (staff && f.date && f.date <= today && !live) {
+    out.push({ key: "close", label: "Close match — add the result",
+      note: "Played? Record who won and move it to Results." });
+  }
+
   const myMatch = captainTeamIds.includes(f.team1_id) || captainTeamIds.includes(f.team2_id);
   if (!staff && myMatch && !played && !f.auction_id) {
     out.push({ key: "suggest", label: "Suggest match dates", to: `/schedule?fixture=${f.id}` });

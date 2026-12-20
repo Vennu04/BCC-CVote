@@ -5,6 +5,7 @@ import { isStaff } from "../utils/roles";
 import { matchActions } from "../utils/matchActions";
 import MatchActionsSheet from "../components/MatchActionsSheet";
 import CallOffDialog from "../components/CallOffDialog";
+import CloseMatchDialog from "../components/CloseMatchDialog";
 import api from "../utils/api";
 import { LoadingState } from "../components/LoadingState";
 import TeamCrest, { TeamsVs } from "../components/TeamCrest";
@@ -27,6 +28,7 @@ export function TournamentView({ view }) {
   const { user } = useAuth();
   const [open, setOpen] = useState(null); // fixture whose actions are showing
   const [callingOff, setCallingOff] = useState(null);
+  const [closing, setClosing] = useState(null);
   const closeSheet = useCallback(() => setOpen(null), []);
 
   useEffect(() => { api.get("/tournaments").then((r) => setTournaments(r.data.tournaments || [])).catch(() => {}); }, []);
@@ -143,8 +145,12 @@ export function TournamentView({ view }) {
       <FixtureSection title="Results" items={results} actionsFor={actionsFor} onOpen={setOpen} />
       <FixtureSection title="Not scheduled yet" items={tbd} actionsFor={actionsFor} onOpen={setOpen} />
       {open && <MatchActionsSheet fixture={open} actions={actionsFor(open)} onClose={closeSheet}
-        onAction={(key) => { if (key === "calloff") { setCallingOff(open); setOpen(null); } }} />}
+        onAction={(key) => {
+          if (key === "calloff") { setCallingOff(open); setOpen(null); }
+          if (key === "close") { setClosing(open); setOpen(null); }
+        }} />}
       {callingOff && <CallOffDialog fixture={callingOff} onClose={() => setCallingOff(null)} onDone={() => { setCallingOff(null); fetchData(); }} />}
+      {closing && <CloseMatchDialog fixture={closing} onClose={() => setClosing(null)} onDone={() => { setClosing(null); fetchData(); }} />}
     </>
   );
 }
@@ -167,7 +173,7 @@ function FixtureSection({ title, items, empty, actionsFor, onOpen }) {
 
 function FixtureCard({ f, tappable, onOpen }) {
   const chip = f.result
-    ? { label: "Result", cls: "bg-amber-50 text-amber-800" }
+    ? { label: "Finished", cls: "bg-pitch-50 text-pitch-700" }
     : f.date
       ? { label: f.date < todayIst() ? "Played" : "Scheduled", cls: "bg-gray-100 text-brand-muted" }
       : { label: "TBD", cls: "bg-amber-50 text-amber-800" };
