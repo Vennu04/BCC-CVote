@@ -1,16 +1,14 @@
 import { CATEGORIES } from "./categories";
-// "This week" checklist — the 7 guided steps an admin walks through for one
+// "This week" checklist — the guided steps an admin walks through for one
 // match, worked out from /admin/overview plus one thing only this browser
 // knows (whether the teams were already copied for WhatsApp). Pure functions so the rules are unit-tested.
 
-export const STEP_KEYS = ["setup", "votes", "close", "attend", "odd", "start", "share"];
+export const STEP_KEYS = ["setup", "votes", "attend", "start", "share"];
 
 export const STEP_TITLES = {
   setup: "Set up the match",
-  votes: "Who's playing",
-  close: "Close voting",
+  votes: "Players and groups",
   attend: "Mark attendance",
-  odd: "Make groups even",
   start: "Start the auction",
   share: "Share the teams",
 };
@@ -37,30 +35,21 @@ export function computeSteps(match, { shared = false } = {}) {
 
   const steps = {
     setup: { done: true, detail: `${match.label} · ${match.kickoff || ""}`.trim() },
+    // Captains, players, groups and closing are one screen (LineupStep).
     votes: {
-      done: closed || c.yet_to_vote === 0,
-      detail: `${c.available ?? 0} playing · ${c.not_available ?? 0} not · ${c.yet_to_vote ?? 0} haven't said`,
-      lock: match.voting?.state === "scheduled" ? "Voting hasn't opened yet" : null,
-    },
-    close: {
-      done: closed,
-      detail: closed ? "Voting closed" : "Do this before the auction evening",
-      lock: match.voting?.state === "scheduled" ? "Voting hasn't opened yet" : null,
+      done: closed && (!!auction || (odd.length === 0 && !c.uncategorised)),
+      detail: odd.length ? `${c.available ?? 0} playing · ${odd.map(groupName).join(", ")} ${odd.length > 1 ? "are" : "is"} odd`
+        : closed ? `${c.available ?? 0} playing · list closed` : `${c.available ?? 0} playing · ${c.yet_to_vote ?? 0} haven't said · not closed yet`,
     },
     attend: {
       done: credited,
       detail: credited ? `${match.attendance_credited} players credited` : `Tick who turned up · ${c.available ?? 0} playing`,
-      lock: closed ? null : "Close voting first",
-    },
-    odd: {
-      done: closed && odd.length === 0,
-      detail: odd.length ? `${odd.map(groupName).join(", ")} ${odd.length > 1 ? "are" : "is"} odd` : "All groups even",
-      lock: match.voting?.state === "scheduled" ? "Voting hasn't opened yet" : null,
+      lock: closed ? null : "Close the list first",
     },
     start: {
       done: auction === "completed",
-      detail: { null: "Pick captains, share the player list, start", pending: "Waiting for the captains · player list ready", active: "The auction is live", completed: "Auction finished" }[auction],
-      lock: !closed ? "Close voting first" : odd.length ? "Make the groups even first" : null,
+      detail: { null: "Share the player list, start", pending: "Waiting for the captains · player list ready", active: "The auction is live", completed: "Auction finished" }[auction],
+      lock: !closed ? "Close the list first" : odd.length ? "Make the groups even first" : null,
     },
     share: {
       done: auction === "completed" && shared,

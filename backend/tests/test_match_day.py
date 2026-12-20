@@ -352,3 +352,121 @@ def test_pool_screen_can_change_the_usual_group_of_several(client, admin_headers
     assert r["plan"]["moves"] == {u[2]: PB} and r["counts"][C] == 2 and r["counts"][PB] == 1
     assert [x["auction_category"] for x in mongo.db.users.find({"role": "player"}).sort("team_code", 1)] == [C, C, P, P]
     assert client.put(f"/api/admin/match/{slot}/pool", headers=admin_headers, json={"usual": {"f" * 24: C}}).status_code == 409
+
+
+# ── the whole line-up in one save, then close ──
+
+@pytest.fixture()
+def lineup(client, admin_headers, auth_header, make_user, people, make_slot_and_window):
+    """24 players in even groups picked in one go, plus two captains."""
+    def _make(spec=((EPA, 4), (EPB, 4), (P, 8), (PB, 4), (C, 4)), **window):
+        slot, win = make_slot_and_window(**window)
+        caps = ids([make_user("captain", f"CC{i}", "pw", name=f"Cap {i}") for i in range(2)])
+        men = ids(people(list(spec)))
+        put = lambda body, h=admin_headers: client.put(f"/api/admin/match/{slot}/playing", headers=h, json=body)
+        return slot, win, caps, men, put, {"changes": [{"user_id": u, "availability": "available"} for u in men], "captains": caps}
+    return _make
+
+
+def window_of(slot):
+    return mongo.db.voting_windows.find_one({"slot_id": slot})
+
+
+def test_one_save_picks_closes_and_the_auction_can_be_created(client, admin_headers, lineup):
+    slot, _, caps, men, put, body = lineup()
+    r = put({**body, "groups": {men[0]: C, men[4]: C}, "usual": {men[1]: EPB, men[5]: EPA}, "sit_out": {men[2]: True, men[3]: True}, "close": True})
+    assert r.status_code == 409 and "odd" in r.get_json()["error"]  # EPA 4-1-1-2+1 = 1
+    assert mongo.db.votes.count_documents({}) == 0 and window_of(slot)["closes_at"] > utcnow()
+    r = put({**body, "groups": {men[0]: C, men[1]: C}, "sit_out": {men[2]: True, men[3]: True}, "close": True})
+    assert r.status_code == 200 and r.get_json()["message"] == "List closed — 22 players"
+    w = window_of(slot)
+    assert w["closes_at"] <= utcnow() and w["auction_plan"]["captains"] == caps
+    assert mongo.db.attendance_credits.count_documents({}) == 0  # only when asked
+    view = client.get(f"/api/admin/match/{slot}/playing", headers=admin_headers).get_json()
+    assert view["closed"] and [c["id"] for c in view["captains"]] == caps
+    assert {p["id"] for p in view["people"] if p["sits_out"]} == set(men[2:4])
+    r = client.post("/api/admin/auction", headers=admin_headers, json={"slot_id": slot, "captain_a_id": caps[0], "captain_b_id": caps[1]})
+    assert r.status_code == 201, r.get_json()
+    assert mongo.db.auction_players.count_documents({}) == 22
+    assert put({"sit_out": {men[2]: False}}).status_code == 409  # locked now
+
+
+@pytest.mark.parametrize("spec, text", [
+    (((P, 23), (C, 1)), "Power All-rounders, Classic are odd"),
+    (((P, 4),), "Only 4 players"),
+    (((P, 23), (None, 1)), "odd"),
+    (((P, 22), (None, 1)), "no group"),
+])
+def test_close_is_refused_until_ready_and_changes_nothing(lineup, spec, text):
+    slot, _, _, _, put, body = lineup(spec)
+    r = put({**body, "close": True})
+    assert r.status_code == 409 and text in r.get_json()["error"]
+    assert mongo.db.votes.count_documents({}) == 0 and "auction_plan" not in window_of(slot)
+
+
+def test_close_needs_both_captains_and_a_full_admin(lineup, auth_header, make_user):
+    slot, _, caps, men, put, body = lineup()
+    assert "captains" in put({"changes": body["changes"], "close": True}).get_json()["error"]
+    for bad in ([caps[0]], [caps[0], caps[0]], [caps[0], men[0]], "x", ["nope", caps[0]]):
+        assert put({"captains": bad}).status_code == 400
+    org = auth_header(make_user("organizer", "ORGL", "pw"))
+    assert put({**body, "close": True}, org).status_code == 403 and mongo.db.votes.count_documents({}) == 0
+    assert put(body, org).status_code == 200 and window_of(slot)["closes_at"] > utcnow()  # can still save
+    assert put({"close": True}, auth_header(make_user("player", "PLRX", "pw"))).status_code == 403
+
+
+def test_someone_answering_meanwhile_stops_the_close(lineup, make_vote, make_user):
+    slot, win, _, _, put, body = lineup()
+    late = make_user("player", "LATE", "pw", name="Late", auction_category=P)
+    make_vote(late["_id"], slot, win)
+    assert put({**body, "close": True}).status_code == 409
+    body["changes"].append({"user_id": str(late["_id"]), "availability": "not_available"})
+    assert put({**body, "close": True}).status_code == 200
+
+
+def test_a_new_captain_leaves_the_pool_and_marking_present_skips_captains(lineup, make_user):
+    slot, win, caps, men, put, body = lineup()
+    new = str(make_user("captain", "NEWC", "pw", name="New", auction_category=P)["_id"])
+    put({**body, "changes": body["changes"] + [{"user_id": new, "availability": "available"}]})
+    assert put({"close": True}).status_code == 409  # 9 in Power
+    assert put({"captains": [new, caps[1]], "sit_out": {men[0]: True, men[1]: True}, "close": True, "mark_present": True}).status_code == 200
+    credited = {c["user_id"] for c in mongo.db.attendance_credits.find({})}
+    assert credited == set(men[2:]) and window_of(slot)["attendance_saved_at"]
+    assert put({"close": True, "mark_present": True}).status_code == 200  # again: nobody counted twice
+    assert all(u["total_matches"] == 1 for u in mongo.db.users.find({"auction_category": C}))
+
+
+def test_sit_out_comes_and_goes_and_ends_when_they_leave(lineup):
+    slot, _, _, men, put, body = lineup()
+    assert put({**body, "sit_out": {men[0]: True, men[1]: True}}).status_code == 200
+    assert put({"sit_out": {men[0]: False}}).status_code == 200 and window_of(slot)["auction_plan"]["sit_out"] == [men[1]]
+    assert put({"changes": [{"user_id": men[1], "availability": None}]}).status_code == 200
+    assert window_of(slot)["auction_plan"]["sit_out"] == []
+    assert put({"sit_out": {men[1]: True}}).status_code == 409  # not playing
+    assert put({"sit_out": {men[2]: "yes"}}).status_code == 400 and put({"sit_out": [men[2]]}).status_code == 400
+
+
+def test_closing_before_voting_opened_sends_no_opening_message(lineup):
+    slot, _, _, _, put, body = lineup(opens_at=utcnow() + timedelta(hours=1), closes_at=utcnow() + timedelta(hours=9))
+    assert put({**body, "close": True}).status_code == 200
+    w = window_of(slot)
+    assert w["opens_at"] <= utcnow() and w["closes_at"] <= utcnow() and w["notified_at"]
+
+
+def test_closing_an_already_closed_list_keeps_its_time(lineup, auth_header, make_user):
+    closed = utcnow() - timedelta(days=1)
+    slot, _, _, _, put, body = lineup(closes_at=closed)
+    assert put({**body, "close": True}).status_code == 200
+    assert put({"close": True}, auth_header(make_user("organizer", "ORGC", "pw"))).status_code == 200  # nothing left to close
+    assert abs((window_of(slot)["closes_at"] - closed).total_seconds()) < 1
+
+
+def test_suggestion_for_a_lineup_not_saved_yet(client, admin_headers, lineup):
+    slot, _, _, men, put, _ = lineup(((P, 5), (C, 5)))
+    post = lambda players: client.post(f"/api/admin/match/{slot}/pool/suggest", headers=admin_headers, json={"players": players})
+    r = post({u: (P if i < 5 else C) for i, u in enumerate(men)}).get_json()
+    assert r["result"]["odd_groups"] == [] and len(r["changes"]) == 1
+    r = post({u: (P if i < 5 else None) for i, u in enumerate(men[:6])}).get_json()
+    assert r["result"]["odd_groups"] == [] and r["result"]["missing"] == []
+    assert post({"f" * 24: P}).status_code == 409 and post({men[0]: "x"}).status_code == 409 and post([]).status_code == 409
+    assert mongo.db.votes.count_documents({}) == 0 and "auction_plan" not in window_of(slot)

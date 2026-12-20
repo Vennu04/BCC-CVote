@@ -20,7 +20,7 @@ from ..utils.auth import admin_required, get_current_user
 from ..utils.time_utils import effective_match_date_str, is_voting_window_open, utc_to_ist, utcnow
 from .admin import VOTER_FILTER, _get_active_window
 from .auction import _order_voters_by_release_rank, captains_for
-from .overview import _match_label
+from .overview import GROUP_LABELS, _match_label
 
 match_day_bp = Blueprint("match_day", __name__)
 
@@ -54,6 +54,10 @@ def _match(slot_id):
     if window.get("is_cancelled"):
         raise _Refused("This match was cancelled")
     return slot, window
+
+
+def _is_full_admin(user):
+    return user.get("role") == "admin" or user.get("is_admin") is True
 
 
 def _auction_for(window):
@@ -107,6 +111,17 @@ def _id_list(raw, label):
     return list(dict.fromkeys(raw))
 
 
+def _captain_pair(raw):
+    ids = _id_list(raw, "captains")
+    if len(ids) != 2:
+        raise _Refused("Pick two different captains")
+    found = mongo.db.users.count_documents(
+        {"_id": {"$in": [ObjectId(i) for i in ids]}, "role": "captain", "is_active": True})
+    if found != 2:
+        raise _Refused("Both must be active captains")
+    return ids
+
+
 # ── Who's playing ────────────────────────────────────────────────────────────
 
 @match_day_bp.route("/admin/match/<slot_id>/playing", methods=["GET"])
@@ -116,15 +131,21 @@ def get_playing(slot_id):
     answers, plan = _answers(slot_id, window), plan_for(window)
     captains = captains_for(slot, window)
     captain_ids = {c["id"] for c in captains}
+    rules = get_auction_rules()
     return jsonify({
         "label": _match_label(slot),
+        "teams": [slot.get("team_a_name") or "", slot.get("team_b_name") or ""],
+        "rules": {k: rules[k] for k in ("min_pool_size", "max_per_side")},
         "voting_open": is_voting_window_open(window["opens_at"], window["closes_at"]),
+        "closed": window["closes_at"] <= utcnow(),
+        "can_close": _is_full_admin(get_current_user()),
+        "attendance_saved": bool(window.get("attendance_saved_at")),
         "locked": _auction_for(window) is not None,
         "captains": captains,
         "people": [{
             "id": uid, "name": u["name"], "team_code": u["team_code"], "category": effective_category(u, plan),
             "home": u.get("auction_category") if u.get("auction_category") in GROUPS else None,
-            "answer": answers.get(uid), "is_captain": uid in captain_ids,
+            "answer": answers.get(uid), "is_captain": uid in captain_ids, "sits_out": uid in plan["sit_out"],
         } for uid, u in _voters().items()],
     })
 
@@ -132,36 +153,73 @@ def get_playing(slot_id):
 @match_day_bp.route("/admin/match/<slot_id>/playing", methods=["PUT"])
 @admin_required
 def save_playing(slot_id):
-    """Body: {"changes": [{"user_id", "availability": "available" |
-    "not_available" | null}], "groups"?: {user_id: group}, "usual"?: {user_id:
-    group}} — null clears the answer. `groups` is for this match only, `usual`
-    is for good; both only for people who are playing. Only what the admin
-    changed is sent, so a player voting at the same moment isn't overwritten."""
+    """The whole line-up in one save. Body (send only what changed):
+      changes    [{"user_id", "availability": "available" | "not_available" | null}]
+      groups     {user_id: group} for this match only
+      usual      {user_id: group} for good
+      sit_out    {user_id: true | false}
+      captains   [a, b]
+      close      true — no more answers; refused unless the result is ready to auction
+      mark_present  true (with close) — attendance for everyone in the auction
+    Everything is checked before the first write. Only what the admin changed
+    is sent, so a player voting at the same moment isn't overwritten."""
     slot, window = _match(slot_id)
     _refuse_if_auction(window)
     data = _body()
     changes = data.get("changes") or []
     groups, usual = _group_map(data.get("groups"), "groups"), _group_map(data.get("usual"), "usual")
-    if not isinstance(changes, list) or not (changes or groups or usual):
+    sits, close, captain_ids = data.get("sit_out") or {}, data.get("close") is True, None
+    if not isinstance(sits, dict) or not all(isinstance(v, bool) for v in sits.values()):
+        raise _Refused("sit_out must be a list of players")
+    if data.get("captains"):
+        captain_ids = _captain_pair(data["captains"])
+    if not isinstance(changes, list) or not (changes or groups or usual or sits or captain_ids or close):
         raise _Refused("Nothing to save")
+    admin, now, wid = get_current_user(), utcnow(), str(window["_id"])
+    if close and window["closes_at"] > now and not _is_full_admin(admin):
+        raise _Refused("Only full admins can close the list — your changes are not saved yet, so tap Save instead", 403)
     voters, answers = _voters(), _answers(slot_id, window)
-    captain_ids = {c["id"] for c in captains_for(slot, window)}
+    before = plan_for(window)
+    plan = {**before, "captains": captain_ids or before["captains"]}
+    captains = captains_for(slot, {**window, "auction_plan": plan})
+    captain_set = {c["id"] for c in captains}
 
     wanted = {}
-    for c in changes:  # every check happens before the first write
+    for c in changes:
         uid, answer = (c.get("user_id"), c.get("availability")) if isinstance(c, dict) else (None, "?")
         if uid not in voters:
             raise _Refused("One of these people isn't on the player list any more — reload and try again")
         if answer is not None and answer not in ANSWERS:
             raise _Refused(f"{voters[uid]['name']}: answer not understood")
-        if answer == "available" and uid in captain_ids:
+        if answer == "available" and uid in captain_set:
             raise _Refused(f"{voters[uid]['name']} is a captain in this match, so isn't marked as a player")
         wanted[uid] = answer
-    for uid in {**groups, **usual}:
-        if uid not in voters or wanted.get(uid, answers.get(uid)) != "available" or uid in captain_ids:
+    after = {**answers, **wanted}
+    for uid in {**groups, **usual, **sits}:
+        if uid not in voters or after.get(uid) != "available" or uid in captain_set:
             raise _Refused("Only players who are playing can be given a group — reload and try again", 409)
 
-    admin, now, wid = get_current_user(), utcnow(), str(window["_id"])
+    # A move back to their usual group is simply no move.
+    home = {u: usual.get(u, voters[u].get("auction_category")) for u in {**groups, **usual}}
+    moved = {u: groups[u] for u in groups if u not in usual and groups[u] != home[u]}
+    left = {u for u in wanted if after[u] != "available"}  # leaving the match ends their sit-out
+    sit_on = [u for u, v in sits.items() if v]
+    sit_off = [u for u, v in sits.items() if not v] + [u for u in before["sit_out"] if u in left]
+    if close:
+        plan["moves"] = {**{u: g for u, g in before["moves"].items() if u not in home}, **moved}
+        plan["sit_out"] = [u for u in [*before["sit_out"], *sit_on] if u not in sit_off]
+        users = {u: {**voters[u], "auction_category": usual.get(u, voters[u].get("auction_category"))}
+                 for u, a in after.items() if a == "available" and u in voters and u not in captain_set}
+        plan["sit_out"] = [u for u in plan["sit_out"] if u in users]
+        board = _board(slot, window, captains, users, plan)
+        if len(captains) != 2:
+            raise _Refused("Pick both captains first", 409)
+        if not board["ready"]:
+            names = ", ".join(GROUP_LABELS[g] for g in board["odd_groups"])
+            raise _Refused((f"{names} {'are' if len(board['odd_groups']) > 1 else 'is'} odd" if names
+                            else "Some players have no group yet" if board["missing"] else board["warnings"][0])
+                           + " — the list may have just changed. Nothing was closed", 409)
+
     ops, overrides = [], []
     for uid, answer in wanted.items():
         old = answers.get(uid)
@@ -182,21 +240,38 @@ def save_playing(slot_id):
                    old_value={o["target_user_id"]: o["old_availability"] for o in overrides},
                    new_value={o["target_user_id"]: o["new_availability"] for o in overrides})
     _set_usual(usual, voters, admin)
-    # One field per player, so another admin's changes aren't overwritten. A
-    # move back to their usual group is simply no move.
-    home = {u: usual.get(u, voters[u].get("auction_category")) for u in {**groups, **usual}}
-    moved = {u: groups[u] for u in groups if u not in usual and groups[u] != home[u]}
-    update = {}
-    if moved:
-        update["$set"] = {f"auction_plan.moves.{u}": g for u, g in moved.items()}
-    if set(home) - set(moved):
-        update["$unset"] = {f"auction_plan.moves.{u}": "" for u in set(home) - set(moved)}
+    # One field per player, so another admin's changes aren't overwritten.
+    update = {"$set": {f"auction_plan.moves.{u}": g for u, g in moved.items()},
+              "$unset": {f"auction_plan.moves.{u}": "" for u in set(home) - set(moved)}}
+    if captain_ids:
+        update["$set"]["auction_plan.captains"] = captain_ids
+    if sit_on:
+        update["$addToSet"] = {"auction_plan.sit_out": {"$each": sit_on}}
+    if close and window["closes_at"] > now:
+        update["$set"].update({"closes_at": now, "closed_early": True})
+        if window["opens_at"] > now:  # closed before it ever opened: no "voting is open" message
+            update["$set"].update({"opens_at": now, "notified_at": window.get("notified_at") or now})
+    update = {k: v for k, v in update.items() if v}
+    if sit_off:
+        mongo.db.voting_windows.update_one({"_id": window["_id"]}, {"$pullAll": {"auction_plan.sit_out": sit_off}})
     if update:
-        before = plan_for(window)["moves"]
         mongo.db.voting_windows.update_one({"_id": window["_id"]}, update)
-        log_action(admin["_id"], "auction_plan", "voting_window", wid, old_value={u: before.get(u) for u in home}, new_value=moved)
-    total = len(ops) + len(home)
-    return jsonify({"message": f"Saved {total} change{'' if total == 1 else 's'}", "changed": len(ops)})
+    if update or sit_off:
+        log_action(admin["_id"], "auction_plan", "voting_window", wid,
+                   old_value={"moves": {u: before["moves"].get(u) for u in home}, "sit_out": before["sit_out"], "captains": before["captains"]},
+                   new_value={"moves": moved, "sit_out": sit_on, "back_in": sit_off, "captains": captain_ids, "closed": close})
+    present = []
+    if close and data.get("mark_present") is True:
+        present = [u for u in users if u not in plan["sit_out"]]
+        for uid in present:
+            _record({"slot_id": slot_id, "window_id": wid, "user_id": uid}, True, admin, now)
+        mongo.db.voting_windows.update_one({"_id": window["_id"]}, {"$set": {"attendance_saved_at": now}})
+        log_action(admin["_id"], "attendance_save", "voting_window", wid, new_value={"present": present})
+    total = len(ops) + len(home) + len(sits) + (1 if captain_ids and captain_ids != before["captains"] else 0)
+    message = f"Saved {total} change{'' if total == 1 else 's'}"
+    if close:
+        message = f"List closed — {board['total']} players" + (f", {len(present)} marked present" if present else "")
+    return jsonify({"message": message, "changed": len(ops)})
 
 
 # ── Groups for this match (odd / even) ───────────────────────────────────────
@@ -286,13 +361,21 @@ def save_pool(slot_id):
     return jsonify(_board(slot, window, captains, users, plan))
 
 
-@match_day_bp.route("/admin/match/<slot_id>/pool/suggest", methods=["GET"])
+@match_day_bp.route("/admin/match/<slot_id>/pool/suggest", methods=["GET", "POST"])
 @admin_required
 def suggest_pool(slot_id):
-    """The fewest changes that make every group even, on top of what's already
-    saved. Nothing is saved — the admin sees it first."""
+    """The fewest changes that make every group even. Nothing is saved — the
+    admin sees it first. GET works from what's saved; POST from a line-up still
+    being edited: {"players": {user_id: group | null}} (who's in the groups)."""
     slot, window = _match(slot_id)
-    captains, users, plan = _pool(slot_id, slot, window, plan_for(window))
+    if request.method == "POST":
+        chosen, voters = _body().get("players"), _voters()
+        if not isinstance(chosen, dict) or any(u not in voters or g not in (*GROUPS, None) for u, g in chosen.items()):
+            raise _Refused("The player list changed — reload and try again", 409)
+        captains, users = [], {u: voters[u] for u in chosen}
+        plan = {"moves": {u: g for u, g in chosen.items() if g}, "sit_out": [], "captains": []}
+    else:
+        captains, users, plan = _pool(slot_id, slot, window, plan_for(window))
     by_group, missing = _split(users, plan)
     extra = suggest_balance(by_group, missing, lambda g, ids: _order_voters_by_release_rank(ids, g, users))
     new = {"moves": {**plan["moves"], **extra["moves"]}, "sit_out": plan["sit_out"] + extra["sit_out"],
@@ -314,13 +397,7 @@ def save_captains(slot_id):
     draft, so they're never counted in a group."""
     slot, window = _match(slot_id)
     _refuse_if_auction(window)
-    ids = _id_list(_body().get("captain_ids"), "captain_ids")
-    if len(ids) != 2:
-        raise _Refused("Pick two different captains")
-    found = mongo.db.users.count_documents(
-        {"_id": {"$in": [ObjectId(i) for i in ids]}, "role": "captain", "is_active": True})
-    if found != 2:
-        raise _Refused("Both must be active captains")
+    ids = _captain_pair(_body().get("captain_ids"))
     before = plan_for(window)
     mongo.db.voting_windows.update_one({"_id": window["_id"]}, {"$set": {"auction_plan": {**before, "captains": ids}}})
     log_action(get_current_user()["_id"], "match_captains", "voting_window", str(window["_id"]),
