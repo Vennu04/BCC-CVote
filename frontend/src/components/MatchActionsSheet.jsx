@@ -1,11 +1,11 @@
 import { useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
-import { CalendarDays, ChevronRight, Eye, LayoutList, UserPlus, X, CalendarPlus, CalendarX } from "lucide-react";
+import { CalendarDays, ChevronRight, Eye, LayoutList, UserPlus, X, CalendarPlus, CalendarX, Trophy } from "lucide-react";
 import { TeamsVs } from "./TeamCrest";
 import { groupLabel } from "../utils/groupLabel";
 import { formatDateDisplay } from "../utils/formatDate";
 
-const ICONS = { schedule: CalendarDays, players: UserPlus, thisweek: LayoutList, watch: Eye, suggest: CalendarPlus, calloff: CalendarX };
+const ICONS = { schedule: CalendarDays, players: UserPlus, thisweek: LayoutList, watch: Eye, suggest: CalendarPlus, calloff: CalendarX, close: Trophy };
 
 // Bottom sheet (centred on laptops) with what you can do for one match.
 // Actions without a `to` (e.g. call off) are handed to onAction(key).

@@ -9,7 +9,7 @@ import pytz
 from .. import mongo
 from ..utils.auth import admin_required, admin_only_required, get_current_user, is_staff
 from ..utils.audit import log_action
-from ..utils.time_utils import IST, utcnow, utc_to_ist, format_ist
+from ..utils.time_utils import IST, now_ist, utcnow, utc_to_ist, format_ist
 from ..services.tournaments import COMPLETED, DRAFT, ONGOING, TournamentError, check_vice, link_master_teams, master_team, require_editable, stages_of
 from .admin import _window_info, _window_status
 
@@ -321,6 +321,8 @@ def _fixture_to_dict(f, teams_by_id, schedule=None):
         "end_time": f.get("end_time"),
         "venue": f.get("venue"),
         "result": f.get("result"),
+        "result_outcome": f.get("result_outcome"),
+        "result_note": f.get("result_note"),
         "match_slot_id": f.get("match_slot_id"),
         "called_off": f.get("called_off") or [],
         **(schedule or {}),
@@ -564,7 +566,11 @@ def update_fixture(fixture_id):
             }})
 
     if updates:
-        mongo.db.tournament_fixtures.update_one({"_id": fixture_oid}, {"$set": updates})
+        change = {"$set": updates}
+        if "result" in updates and updates["result"] != fixture.get("result"):
+            # A typed result replaces the one picked in Close match.
+            change["$unset"] = {k: "" for k in ("result_outcome", "result_winner_id", "result_note", "closed_at", "closed_by")}
+        mongo.db.tournament_fixtures.update_one({"_id": fixture_oid}, change)
     return jsonify({"success": True, "match_slot_id": match_slot_id})
 
 
@@ -634,6 +640,87 @@ def call_off_fixture(fixture_id):
                new_value={"reason": reason, "attendance_reversed": reversed_count})
     return jsonify({"message": "Match called off — it's back in its group to be scheduled again",
                     "attendance_reversed": reversed_count, "fixture_id": fixture_id})
+
+
+CLOSE_OUTCOMES = ("team1", "team2", "tie", "no_result")
+
+
+def _result_text(fixture, outcome, note, teams):
+    """The one-line result shown on the match card, e.g. "Alpha won · by 20 runs"."""
+    if outcome in ("team1", "team2"):
+        team = teams.get(str(fixture[f"{outcome}_id"]))
+        text = f"{team['name'] if team else 'Unknown'} won"
+    else:
+        text = "Match tied" if outcome == "tie" else "No result"
+    return f"{text} · {note}" if note else text
+
+
+@tournament_bp.route("/admin/tournament/fixtures/<fixture_id>/close", methods=["POST"])
+@admin_required
+def close_fixture(fixture_id):
+    """The match was played: close it with its result. Body:
+    {"outcome": "team1" | "team2" | "tie" | "no_result", "note": str (optional,
+    e.g. "by 20 runs")}. Calling it again on a closed match changes the result.
+
+    Unlike call-off, nothing is taken back: attendance, the auction and its
+    teams all stay. The fixture moves to Results, counts as played in its
+    group and drops out of date suggestions (scheduling.py)."""
+    fixture_oid = _object_id(fixture_id)
+    fixture = mongo.db.tournament_fixtures.find_one({"_id": fixture_oid}) if fixture_oid else None
+    if not fixture:
+        return jsonify({"error": "Fixture not found"}), 404
+    tour = mongo.db.tournaments.find_one({"_id": fixture.get("tournament_id")})
+    if tour:
+        require_editable(tour)
+    data = request.get_json(silent=True) or {}
+    outcome = data.get("outcome")
+    if outcome not in CLOSE_OUTCOMES:
+        return jsonify({"error": "Pick who won — or tied / no result"}), 400
+    note = " ".join((data.get("note") or "").split())
+    if len(note) > 100:
+        return jsonify({"error": "Keep the score under 100 characters"}), 400
+    if not fixture.get("date"):
+        return jsonify({"error": "This match isn't scheduled"}), 400
+    if fixture["date"] > now_ist().date().isoformat():
+        return jsonify({"error": "This match hasn't been played yet — close it on match day or after"}), 400
+
+    slot_id = fixture.get("match_slot_id")
+    window = mongo.db.voting_windows.find_one({"slot_id": slot_id, "is_active": True}) if slot_id else None
+    if window and mongo.db.auctions.find_one({"window_id": str(window["_id"]), "status": {"$in": ["pending", "active"]}}):
+        return jsonify({"error": "The auction for this match is still open — finish it first"}), 409
+
+    teams = {str(t["_id"]): t for t in mongo.db.tournament_teams.find(
+        {"_id": {"$in": [fixture["team1_id"], fixture["team2_id"]]}})}
+    result = _result_text(fixture, outcome, note, teams)
+    admin, now = get_current_user(), utcnow()
+    winner_id = str(fixture[f"{outcome}_id"]) if outcome in ("team1", "team2") else None
+    mongo.db.tournament_fixtures.update_one({"_id": fixture_oid}, {"$set": {
+        "result": result, "result_outcome": outcome, "result_winner_id": winner_id, "result_note": note or None,
+        "closed_at": now, "closed_by": admin.get("name", "Admin"),
+    }})
+    log_action(admin["_id"], "close", "tournament_fixture", fixture_id,
+               old_value={"result": fixture.get("result")}, new_value={"result": result, "outcome": outcome})
+    return jsonify({"message": "Match closed", "result": result, "fixture_id": fixture_id})
+
+
+@tournament_bp.route("/admin/tournament/fixtures/<fixture_id>/reopen", methods=["POST"])
+@admin_required
+def reopen_fixture(fixture_id):
+    """Closed by mistake: clear the result so the match is open again."""
+    fixture_oid = _object_id(fixture_id)
+    fixture = mongo.db.tournament_fixtures.find_one({"_id": fixture_oid}) if fixture_oid else None
+    if not fixture:
+        return jsonify({"error": "Fixture not found"}), 404
+    tour = mongo.db.tournaments.find_one({"_id": fixture.get("tournament_id")})
+    if tour:
+        require_editable(tour)
+    if not fixture.get("result"):
+        return jsonify({"error": "This match isn't closed"}), 400
+    mongo.db.tournament_fixtures.update_one({"_id": fixture_oid}, {"$set": {"result": None}, "$unset": {
+        "result_outcome": "", "result_winner_id": "", "result_note": "", "closed_at": "", "closed_by": ""}})
+    log_action(get_current_user()["_id"], "reopen", "tournament_fixture", fixture_id,
+               old_value={"result": fixture.get("result")}, new_value={"result": None})
+    return jsonify({"message": "Match reopened", "fixture_id": fixture_id})
 
 
 @tournament_bp.route("/admin/tournament/fixtures/<fixture_id>", methods=["DELETE"])

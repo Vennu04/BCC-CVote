@@ -36,8 +36,23 @@ describe("matchActions", () => {
     expect(byKey(a, "players").disabled).toBe(true);
   });
 
-  it("played match with a result: nothing to do for admins", () => {
-    expect(matchActions({ ...base, date: "2026-12-01", result: "A won", match_slot_id: "s1" }, { staff: true, today })).toEqual([]);
+  it("closed match: admin can only change the result or reopen it", () => {
+    const a = matchActions({ ...base, date: "2026-12-01", result: "A won", match_slot_id: "s1" }, { staff: true, today });
+    expect(keys(a)).toEqual(["close"]);
+    expect(byKey(a, "close")).toMatchObject({ label: "Change result or reopen", note: "A won" });
+    expect(matchActions({ ...base, date: "2026-12-01", result: "A won" }, { today })).toEqual([]);
+  });
+
+  it("match day after the auction: admin can close it with the result", () => {
+    const f = { ...base, date: today, match_slot_id: "s1", auction_id: "a1", auction_status: "completed" };
+    expect(byKey(matchActions(f, { staff: true, today }), "close")).toMatchObject({ label: "Close match — add the result" });
+  });
+
+  it("no close before match day, while the auction runs, or for players", () => {
+    expect(keys(matchActions({ ...base, date: "2026-12-19", match_slot_id: "s1" }, { staff: true, today }))).not.toContain("close");
+    const live = { ...base, date: today, match_slot_id: "s1", auction_id: "a1", auction_status: "active" };
+    expect(keys(matchActions(live, { staff: true, today }))).not.toContain("close");
+    expect(keys(matchActions({ ...base, date: today, match_slot_id: "s1" }, { today }))).not.toContain("close");
   });
 
   it("match day after the auction: admin can call it off and reschedule", () => {
@@ -45,9 +60,9 @@ describe("matchActions", () => {
     expect(byKey(matchActions(f, { staff: true, today }), "calloff")).toMatchObject({ label: "Call off & reschedule" });
   });
 
-  it("past match without a result can still be called off — nothing else", () => {
+  it("past match without a result: call off or close — nothing else", () => {
     const f = { ...base, date: "2026-12-10", match_slot_id: "s1", auction_id: "a1", auction_status: "completed" };
-    expect(keys(matchActions(f, { staff: true, today }))).toEqual(["calloff"]);
+    expect(keys(matchActions(f, { staff: true, today }))).toEqual(["calloff", "close"]);
   });
 
   it("no call-off while the auction is running, and never for players", () => {
