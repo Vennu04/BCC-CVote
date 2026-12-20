@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import toast from "react-hot-toast";
 import api from "../../utils/api";
-import { Shell, Question, Pick, Big, BigLink, Card, Count3 } from "../../components/Guided";
+import { Shell, Question, Pick, Big, BigLink, Card } from "../../components/Guided";
 import { LoadingState } from "../../components/LoadingState";
 import { TeamsVs } from "../../components/TeamCrest";
 import { formatDateDisplay } from "../../utils/formatDate";
@@ -11,8 +11,7 @@ import { groupLabel, isStage } from "../../utils/groupLabel";
 import { groupName, wasShared, markShared } from "../../utils/week";
 import { Check, ChevronLeft, Copy, Calendar, Clock, MapPin, Plus, Users, MessageCircle } from "lucide-react";
 import { CATEGORY_ORDER } from "../../utils/categories";
-import PlayingStep from "./steps/PlayingStep";
-import PoolStep from "./steps/PoolStep";
+import LineupStep from "./steps/LineupStep";
 import AttendanceTaker from "../../components/AttendanceTaker";
 import CaptainPicker from "../../components/CaptainPicker";
 import AddGroup from "../../components/tournament/AddGroup";
@@ -35,7 +34,7 @@ const time12 = (hhmm) => {
   return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
 };
 
-// ---------- step 1: set up a match ----------
+// ---------- set up a match ----------
 function SetupStep() {
   const navigate = useNavigate();
   const [fixtures, setFixtures] = useState(null);
@@ -249,48 +248,7 @@ function SetupStep() {
   );
 }
 
-// ---------- step 3: close voting ----------
-function CloseStep({ match, reload }) {
-  const navigate = useNavigate();
-  const [busy, setBusy] = useState(false);
-  const c = match.counts || {};
-  const closed = match.voting?.state === "closed" || !!match.auction;
-
-  const close = async () => {
-    setBusy(true);
-    try {
-      await api.post("/admin/window/close", { slot_id: match.slot_id });
-      toast.success("Voting closed");
-      await reload();
-      navigate(`/manage?slot=${match.slot_id}`);
-    } catch (err) {
-      toast.error(err.response?.status === 403 ? "Only full admins can close voting" : err.response?.data?.error || "Couldn't close voting");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  if (closed) {
-    return (
-      <Shell stepKey="close" match={match}>
-        <Question hint={`${c.available} players are in the pool.`}>Voting is closed ✓</Question>
-        <BigLink to={`/manage?slot=${match.slot_id}`}>Back to This week</BigLink>
-      </Shell>
-    );
-  }
-  return (
-    <Shell stepKey="close" match={match}>
-      <Question hint={c.yet_to_vote ? `${c.yet_to_vote} haven't answered — once you close, they can't join this match.` : "Everyone has answered."}>
-        Close voting for {match.label}?
-      </Question>
-      <Count3 a={c.available} b={c.not_available} c={c.yet_to_vote} />
-      <Big onClick={close} disabled={busy}>{busy ? "Closing…" : "Yes, close voting"}</Big>
-      <BigLink to={`/manage?slot=${match.slot_id}`} kind="white">Not yet</BigLink>
-    </Shell>
-  );
-}
-
-// ---------- step 4: who turned up ----------
+// ---------- who turned up ----------
 function AttendStep({ match, reload }) {
   return (
     <Shell stepKey="attend" match={match}>
@@ -301,7 +259,7 @@ function AttendStep({ match, reload }) {
   );
 }
 
-// ---------- step 6: start the auction ----------
+// ---------- start the auction ----------
 // The WhatsApp player list for both captains — its own screen before the
 // auction is created, and still shown while a created auction waits to start.
 function PlayerListCard({ text }) {
@@ -333,6 +291,7 @@ function PlayerListCard({ text }) {
 // the other captains plan from must already leave them out.
 function StartStep({ match }) {
   const navigate = useNavigate();
+  const captainsSet = !!useLocation().state?.captainsSet;
   const [captains, setCaptains] = useState(null);
   const [page, setPage] = useState(0);
   const [a, setA] = useState(null);
@@ -350,8 +309,10 @@ function StartStep({ match }) {
       const [ca, cb] = (match.captains || []).map((c) => list.find((x) => x.id === c.id)).filter(Boolean);
       if (ca) setA(ca);
       if (cb) setB(cb);
+      // Straight from Players and groups, where both were just picked.
+      if (ca && cb && captainsSet) setPage(2);
     }).catch(() => setCaptains([]));
-  }, [match.captains]);
+  }, [match.captains, captainsSet]);
   useEffect(() => {
     if (page < 2 || !a || !b) return;
     api.get("/admin/auction/preview", { params: { slot_id: match.slot_id, captain_a_id: a.id, captain_b_id: b.id } })
@@ -462,7 +423,7 @@ function StartStep({ match }) {
                 {stillOdd.length > 0 && `${stillOdd.map((g) => `${groupName(g.category)} (${g.count})`).join(", ")} ${stillOdd.length > 1 ? "are" : "is"} odd. `}
                 {missing.length > 0 && `${missing.map((p) => p.name).join(", ")} ${missing.length > 1 ? "have" : "has"} no group yet.`}
               </p>
-              <BigLink to={`/manage/step/odd?slot=${match.slot_id}`}>Fix it in one tap</BigLink>
+              <BigLink to={`/manage/step/votes?slot=${match.slot_id}`}>Fix it in one tap</BigLink>
             </Card>
           )}
           {sittingOut.length > 0 && <p className="text-brand-muted mb-3">Sitting out this match: {sittingOut.map((p) => p.name).join(", ")}</p>}
@@ -487,7 +448,7 @@ function StartStep({ match }) {
   );
 }
 
-// ---------- step 7: share the teams ----------
+// ---------- share the teams ----------
 function ShareStep({ match }) {
   const [auction, setAuction] = useState(null);
   const [shared, setShared] = useState(() => wasShared(match.slot_id));
@@ -509,7 +470,7 @@ function ShareStep({ match }) {
   if (match.auction?.status !== "completed") {
     return (
       <Shell stepKey="share" match={match}>
-        <Question hint="Finish the auction first (step 6).">Nothing to share yet</Question>
+        <Question hint="Finish the auction first.">Nothing to share yet</Question>
         <BigLink to={`/manage?slot=${match.slot_id}`} kind="white">Back to This week</BigLink>
       </Shell>
     );
@@ -530,7 +491,8 @@ function ShareStep({ match }) {
 }
 
 // ---------- router ----------
-const STEPS = { votes: PlayingStep, close: CloseStep, attend: AttendStep, odd: PoolStep, start: StartStep, share: ShareStep };
+// close and odd are old links: both are on the one screen now.
+const STEPS = { votes: LineupStep, close: LineupStep, odd: LineupStep, attend: AttendStep, start: StartStep, share: ShareStep };
 
 export default function GuidedStep() {
   const { step } = useParams();
