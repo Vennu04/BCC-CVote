@@ -275,7 +275,8 @@ def not_available_week():
     if updated == 0:
         return jsonify({"error": "No open voting windows right now"}), 400
 
-    return jsonify({"message": f"Marked not available for {updated} match(es)", "updated": updated, "skipped": skipped})
+    noun = "match" if updated == 1 else "matches"
+    return jsonify({"message": f"You're marked as can't play for {updated} {noun}", "updated": updated, "skipped": skipped})
 
 
 # ── Vote summary — counts for everyone, named attendance once you've voted ────

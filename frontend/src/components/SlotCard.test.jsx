@@ -18,6 +18,23 @@ describe("SlotCard voting status", () => {
   });
 });
 
+describe("SlotCard pull-out button", () => {
+  const revocable = { ...base, can_revoke: true, revoke_deadline: "27 Sep 2026 01:30 PM IST" };
+  const label = /can't come any more/;
+  it("is offered to someone who's in, after voting has closed", () => {
+    render(<SlotCard slot={slot} onVote={() => {}} currentVote="available" windowInfo={revocable} />);
+    expect(screen.getByText(label)).toBeInTheDocument();
+  });
+  it("is not offered while voting is open — Can't play does that", () => {
+    render(<SlotCard slot={slot} onVote={() => {}} currentVote="available" windowInfo={{ ...revocable, is_open: true, seconds_remaining: 3600 }} />);
+    expect(screen.queryByText(label)).not.toBeInTheDocument();
+  });
+  it("is not offered to someone who already said they can't play", () => {
+    render(<SlotCard slot={slot} onVote={() => {}} currentVote="not_available" windowInfo={revocable} />);
+    expect(screen.queryByText(label)).not.toBeInTheDocument();
+  });
+});
+
 describe("auctionCreatedMessage", () => {
   it("reads as plain words, not raw data", () => {
     const msg = auctionCreatedMessage({ extra_power_allrounder: 4, extra_power_batsman: 6, power: 8, classic: 6 });

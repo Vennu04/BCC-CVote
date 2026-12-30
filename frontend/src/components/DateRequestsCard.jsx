@@ -38,7 +38,7 @@ export default function DateRequestsCard({ admin = false }) {
       <CalendarCheck size={22} className="text-brand-navy shrink-0" />
       <span className="flex-1 min-w-0">
         <span className="block font-black text-brand-ink">{title}</span>
-        <span className="block text-sm text-brand-muted truncate">{text}</span>
+        <span className="block text-sm text-brand-muted line-clamp-2">{text}</span>
       </span>
       <ChevronRight size={20} className="text-brand-muted shrink-0" />
     </Link>

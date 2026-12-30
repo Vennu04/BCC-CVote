@@ -21,7 +21,7 @@ function baseVoting(overrides = {}) {
 describe("VotingSlots", () => {
   it("shows a loading state while the initial fetch is in flight", () => {
     render(<VotingSlots voting={baseVoting({ loading: true })} />);
-    expect(screen.getByText(/Loading slots/)).toBeInTheDocument();
+    expect(screen.getByText(/Loading matches/)).toBeInTheDocument();
   });
 
   // Regression coverage for the fix in this same change: a failed fetch
@@ -31,8 +31,8 @@ describe("VotingSlots", () => {
     const voting = baseVoting({ error: true, rows: [] });
     render(<VotingSlots voting={voting} />);
 
-    expect(screen.getByText("Couldn't load your voting slots")).toBeInTheDocument();
-    expect(screen.queryByText(/hasn't set up this weekend's slots/)).not.toBeInTheDocument();
+    expect(screen.getByText("Couldn't load your matches")).toBeInTheDocument();
+    expect(screen.queryByText(/No match open yet/)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /retry/i }));
     expect(voting.fetchVotes).toHaveBeenCalledTimes(1);
@@ -40,7 +40,7 @@ describe("VotingSlots", () => {
 
   it("shows the genuine empty state when there's simply no data and no error", () => {
     render(<VotingSlots voting={baseVoting({ error: false, rows: [] })} />);
-    expect(screen.getByText("No slots available yet")).toBeInTheDocument();
+    expect(screen.getByText("No match open yet")).toBeInTheDocument();
   });
 
   it("shows a non-blocking refresh-failed indicator when stale data is still on screen", () => {
@@ -51,8 +51,29 @@ describe("VotingSlots", () => {
     render(<VotingSlots voting={voting} />);
 
     // Stale rows still render (not wiped out by the background failure) ...
-    expect(screen.queryByText("Couldn't load your voting slots")).not.toBeInTheDocument();
+    expect(screen.queryByText("Couldn't load your matches")).not.toBeInTheDocument();
     // ... alongside a small indicator that the last refresh didn't succeed.
     expect(screen.getByText("Refresh failed")).toBeInTheDocument();
+  });
+
+  it("hides the page-level 'can't play' shortcut when only one match is open", () => {
+    const voting = baseVoting({
+      rows: [{ slot: { id: "s1" }, availability: null, window: { is_open: true } }],
+    });
+    render(<VotingSlots voting={voting} />);
+    expect(screen.queryByText(/Can't play any of these/)).not.toBeInTheDocument();
+  });
+
+  it("offers one tap for every open match when two or more are open", () => {
+    const voting = baseVoting({
+      rows: [
+        { slot: { id: "s1" }, availability: null, window: { is_open: true } },
+        { slot: { id: "s2" }, availability: null, window: { is_open: true } },
+        { slot: { id: "s3" }, availability: null, window: { is_open: false } },
+      ],
+    });
+    render(<VotingSlots voting={voting} />);
+    fireEvent.click(screen.getByText("Can't play any of these 2"));
+    expect(voting.handleNotAvailableWeek).toHaveBeenCalledTimes(1);
   });
 });
