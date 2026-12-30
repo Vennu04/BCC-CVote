@@ -8,7 +8,7 @@ import DateRequestsCard from "../../components/DateRequestsCard";
 import { LoadingState } from "../../components/LoadingState";
 import { shortDay } from "../../utils/formatDate";
 import { STEP_KEYS, activeMatches, computeSteps, defaultMatch, wasShared } from "../../utils/week";
-import { Check, ChevronRight, Lock, Plus, RefreshCw, Wrench } from "lucide-react";
+import { Check, ChevronRight, Lock, Plus, RefreshCw } from "lucide-react";
 
 const POLL_MS = 15000;
 const extrasFor = (slotId) => ({ shared: wasShared(slotId) });
@@ -16,7 +16,8 @@ const extrasFor = (slotId) => ({ shared: wasShared(slotId) });
 // Manage › This week — the Control Centre as a checklist. Each match walks
 // the same steps; the next one lights up, finished ones turn green, and a
 // step that can't be done yet says why. Every step opens a guided screen
-// (GuidedSteps.jsx); every other admin page lives under All tools.
+// (GuidedSteps.jsx); every other admin page lives under All tools (the chip
+// in the header on phones, the sidebar on laptops).
 export default function ThisWeek() {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
@@ -53,9 +54,13 @@ export default function ThisWeek() {
       <button onClick={load} className="flex items-center gap-1.5 text-sm px-3 min-h-[44px] rounded-xl bg-white/10 hover:bg-white/15" aria-label="Refresh">
         <RefreshCw size={16} />
       </button>
-      <Link to="/manage/step/setup" className="flex items-center gap-1.5 text-sm font-bold px-4 min-h-[44px] rounded-xl bg-brand-gold text-brand-navy">
-        <Plus size={16} /> New match
-      </Link>
+      {/* With nothing coming up, the page's own "Set up a match" button is
+          the one call to action — no second copy up here. */}
+      {matches.length > 0 && (
+        <Link to="/manage/step/setup" className="flex items-center gap-1.5 text-sm font-bold px-4 min-h-[44px] rounded-xl bg-brand-gold text-brand-navy">
+          <Plus size={16} /> New match
+        </Link>
+      )}
     </>
   );
 
@@ -135,14 +140,6 @@ export default function ThisWeek() {
           </>
         )}
 
-        <Link to="/manage/tools" className="flex items-center gap-3 bg-white rounded-2xl shadow-soft px-4 min-h-[64px]">
-          <span className="w-10 h-10 rounded-full bg-brand-navy text-white grid place-items-center"><Wrench size={18} /></span>
-          <span className="flex-1">
-            <span className="block font-black text-brand-ink">All tools</span>
-            <span className="block text-sm text-brand-muted">Fixtures, people, practice, votes table, exports and more</span>
-          </span>
-          <ChevronRight size={20} className="text-brand-muted" />
-        </Link>
       </div>
     </div>
   );

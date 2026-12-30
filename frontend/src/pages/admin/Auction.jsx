@@ -465,10 +465,10 @@ export default function AdminAuction() {
 
         {!auctionId && slots.length > 0 && (
           <div className="card">
-            <h2 className="font-bold text-brand-ink mb-1">Compare Available Slots</h2>
+            <h2 className="font-bold text-brand-ink mb-1">Compare matches</h2>
             <p className="text-xs text-brand-muted mb-3">
-              Live turnout per candidate slot — pick whichever has enough confirmed players
-              in each category before setting up the auction below.
+              How many players are in for each match, by group — pick one with enough
+              in every group before setting up the auction below.
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {slots.map(({ slot, window: win }) => (
@@ -518,11 +518,11 @@ export default function AdminAuction() {
             <h2 className="font-bold text-brand-ink mb-3">Set Up Auction</h2>
             <form onSubmit={handleCreate} className="space-y-4">
               <div>
-                <label className="block text-xs font-medium text-gray-700 mb-1">Match Slot</label>
+                <label className="block text-xs font-medium text-gray-700 mb-1">Match</label>
                 <select className="input-field" value={selectedSlotId} onChange={(e) => {
                   setSelectedSlotId(e.target.value); setCaptainAId(""); setCaptainBId("");
                 }} required>
-                  <option value="">Select a slot…</option>
+                  <option value="">Pick a match…</option>
                   {slots.map(({ slot, window: win }) => (
                     <option key={slot.id} value={slot.id}>
                       {matchLabel(slot)}

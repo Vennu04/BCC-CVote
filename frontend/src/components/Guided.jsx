@@ -7,7 +7,10 @@ import { STEP_KEYS, STEP_TITLES, computeSteps, wasShared } from "../utils/week";
 // Building blocks of the guided "This week" screens (GuidedSteps.jsx and
 // pages/admin/steps/*).
 
-export function Shell({ stepKey, match, children }) {
+// `part` = [n, total] for a step that is itself several screens (Set up the
+// match): without it the header said "Step 1 of 5" through five screens in a
+// row and felt stuck.
+export function Shell({ stepKey, match, part, children }) {
   useEffect(() => { window.scrollTo(0, 0); }, [stepKey]); // each step opens at its top
   const n = STEP_KEYS.indexOf(stepKey) + 1;
   const steps = match ? computeSteps(match, { shared: wasShared(match.slot_id) }) : [];
@@ -22,6 +25,16 @@ export function Shell({ stepKey, match, children }) {
             <Link to={back} className="flex items-center gap-1 text-sm font-bold text-white/80 min-h-[44px] px-2 -mr-2"><X size={18} /> Close</Link>
           </div>
           <h1 className="font-display font-extrabold text-[30px] uppercase tracking-wide leading-none">{STEP_TITLES[stepKey]}</h1>
+          {part && steps.length === 0 && (
+            <div className="flex items-center gap-2 mt-3">
+              <div className="flex gap-1 flex-1" aria-hidden="true">
+                {Array.from({ length: part[1] }, (_, i) => (
+                  <span key={i} className={`flex-1 h-1.5 rounded-full ${i < part[0] - 1 ? "bg-pitch-400" : i === part[0] - 1 ? "bg-brand-gold" : "bg-white/20"}`} />
+                ))}
+              </div>
+              <span className="text-xs font-bold text-white/80 shrink-0">{part[0]} of {part[1]}</span>
+            </div>
+          )}
           {steps.length > 0 && (
             <div className="flex gap-1 mt-3" aria-hidden="true">
               {steps.map((s) => (

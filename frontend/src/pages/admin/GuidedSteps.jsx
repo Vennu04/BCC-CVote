@@ -119,8 +119,12 @@ function SetupStep() {
   const list = fixtures.filter((x) => x.group === round && !x.result)
     .sort((a, b) => (!!a.date - !!b.date) || a.match_number - b.match_number);
 
+  // Screens in order: which match (0, or 6 for an unlisted one), day, time,
+  // ground, voting, check — shown as "n of 6" under the step title.
+  const SETUP_PART = { 0: 1, 6: 1, 1: 2, 2: 3, 3: 4, 4: 5, 5: 6 };
+
   return (
-    <Shell stepKey="setup">
+    <Shell stepKey="setup" part={[SETUP_PART[page] || 1, 6]}>
       {page === 0 && (
         <>
           <Question hint="Pick the fixture you want to schedule (or move).">Which match?</Question>
@@ -131,8 +135,6 @@ function SetupStep() {
             ))}
             {tour && tour.status !== "finished" && <AddGroup tournamentId={tour.id} groups={groups} onAdded={(g, data) => { setGroups(data.tournament.groups); setGroup(g); }} />}
           </div>
-          <BigLink to="/schedule" kind="white">Or let the two captains agree a date</BigLink>
-          <div className="h-3" />
           {list.length === 0 && <p className="text-brand-muted">No open fixtures in {groupLabel(round)}.</p>}
           {list.map((fx) => (
             <Pick key={fx.id} onClick={() => choose(fx)}
@@ -143,6 +145,7 @@ function SetupStep() {
           {isStage(round)
             ? <BigLink to="/manage/tournaments" kind="white">Add {round} matches in Tournaments</BigLink>
             : <Big kind="white" onClick={() => setPage(6)}><Plus size={20} /> A match that isn't listed</Big>}
+          <Link to="/schedule" className="block text-center font-bold text-brand-navy mt-4 min-h-[44px]">Not sure of the date? Let the two captains agree one ›</Link>
         </>
       )}
       {page === 6 && (
@@ -217,7 +220,9 @@ function SetupStep() {
         <>
           <Question hint="Voting always closes when the match starts.">When should voting open?</Question>
           <Pick selected={form.opens === "now"} onClick={() => setForm({ ...form, opens: "now" })}>Right now</Pick>
-          <Pick selected={form.opens === "later"} onClick={() => setForm({ ...form, opens: "later" })}>⏰ Later — I'll pick a time</Pick>
+          <Pick selected={form.opens === "later"} onClick={() => setForm({ ...form, opens: "later" })}>
+            <span className="inline-flex items-center gap-2"><Clock size={18} /> Later — I'll pick a time</span>
+          </Pick>
           {form.opens === "later" && (
             <>
               <label className="block text-sm font-bold text-gray-700 mt-2 mb-1" htmlFor="setup-opens">Voting opens at</label>
