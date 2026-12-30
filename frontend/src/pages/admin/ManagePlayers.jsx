@@ -138,6 +138,9 @@ export default function ManagePlayers() {
       return matchesSearch && matchesCategory && matchesRole && matchesStatus;
     });
   }, [players, search, categoryFilter, roleFilter, statusFilter]);
+  // Team Name and Status are captain-only. When the list shows no captains
+  // (e.g. filtered to players) those two columns would be a wall of "—".
+  const showCaptainCols = filteredPlayers.some((p) => p.role === "captain");
 
   const fetchPlayers = async () => {
     try {
@@ -499,10 +502,10 @@ export default function ManagePlayers() {
                     <th className="text-left px-4 py-3 font-semibold whitespace-nowrap">Code</th>
                     <th className="text-left px-4 py-3 font-semibold whitespace-nowrap">Name</th>
                     <th className="text-left px-4 py-3 font-semibold whitespace-nowrap">Role</th>
-                    <th className="text-left px-4 py-3 font-semibold whitespace-nowrap">Team Name</th>
+                    {showCaptainCols && <th className="text-left px-4 py-3 font-semibold whitespace-nowrap">Team Name</th>}
                     <th className="text-left px-4 py-3 font-semibold whitespace-nowrap">Auction Category</th>
                     <th className="text-left px-4 py-3 font-semibold whitespace-nowrap">Player Insights</th>
-                    <th className="text-left px-4 py-3 font-semibold whitespace-nowrap">Status</th>
+                    {showCaptainCols && <th className="text-left px-4 py-3 font-semibold whitespace-nowrap">Status</th>}
                     <th className="text-left px-4 py-3 font-semibold whitespace-nowrap">Actions</th>
                   </tr>
                 </thead>
@@ -585,7 +588,7 @@ export default function ManagePlayers() {
                         </td>
 
                         {/* Team Name — captain-only */}
-                        <td className="px-4 py-3">
+                        {showCaptainCols && <td className="px-4 py-3">
                           {!isCaptain ? dash : isEditing ? (
                             <input
                               className="input-field py-1.5 text-sm"
@@ -596,7 +599,7 @@ export default function ManagePlayers() {
                           ) : (
                             <span className="text-gray-800 font-medium">{p.team_name || <span className="text-brand-muted italic">—</span>}</span>
                           )}
-                        </td>
+                        </td>}
 
                         {/* Auction Category — single home for this */}
                         <td className="px-4 py-3">
@@ -624,7 +627,7 @@ export default function ManagePlayers() {
                         </td>
 
                         {/* Status — captain-only, always a dropdown for admin */}
-                        <td className="px-4 py-3">
+                        {showCaptainCols && <td className="px-4 py-3">
                           {!isCaptain ? dash : (
                             <select
                               value={p.tournament_status || "not_played"}
@@ -636,7 +639,7 @@ export default function ManagePlayers() {
                               ))}
                             </select>
                           )}
-                        </td>
+                        </td>}
 
                         {/* Actions */}
                         <td className="px-4 py-3">
@@ -693,7 +696,7 @@ export default function ManagePlayers() {
 
                       {statsExpanded && (
                         <tr className="border-b bg-blue-50/40">
-                          <td colSpan={9} className="px-4 py-3">
+                          <td colSpan={showCaptainCols ? 9 : 7} className="px-4 py-3">
                             <p className="text-xs font-semibold text-brand-muted uppercase tracking-wide mb-2">
                               Player Insights — {p.name}
                             </p>
