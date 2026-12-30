@@ -6,6 +6,7 @@ import PageHeader from "../components/PageHeader";
 import { useMyAuction } from "../hooks/useMyAuction";
 import { Link } from "react-router-dom";
 import { Eye, Gavel, Tv } from "lucide-react";
+import { CATEGORY_LABELS, CATEGORY_ORDER } from "../utils/categories";
 
 // The rules auction.py enforces — the numbers are admin-editable (All tools ›
 // Settings) and read live from /settings/auction-rules; these defaults only
@@ -18,7 +19,7 @@ const rulesText = (r) => [
   ["Clock", `${r.session_minutes} minutes from the start. Anyone left at the end is shared out equally, free.`],
   ["Idle player", `No bid or drop for ${r.release_timeout_seconds} seconds → passed, and offered again at the end of its category.`],
   ...(r.bid_countdown_seconds > 0 ? [["Going once…", `After a bid or pass the other captain has ${r.bid_countdown_seconds} seconds to answer — then the top bid wins the player.`]] : []),
-  ["Order", "Extra Power All-rounders → Extra Power Batsmen → Power → Classic, in a fixed stats-based order."],
+  ["Order", `${CATEGORY_ORDER.map((k) => CATEGORY_LABELS[k]).join(" → ")}, in a fixed stats-based order.`],
   ["Fair split", "Each captain gets half of every category. Once your half is full, the rest go to the other side free."],
   ["Free pick", "If a captain's points run out, the other can take any remaining player free — up to their own half."],
   ["Pool", `At least ${r.min_pool_size} players, at most ${r.max_per_side} per side. Captains are never in the pool.`],

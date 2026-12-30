@@ -10,10 +10,13 @@ import { Clock, Lock, AlertTriangle, Users, ChevronDown, ChevronUp, Check, X } f
 // weather, then the two vote buttons. Same behaviour as before the redesign
 // — only the look changed.
 
-// Hours-and-minutes only reads well up to two days out; past that
-// ("85362 h 1 min") show the closing date itself.
+// Short, relative labels read best on a phone: hours and minutes up to two
+// days out, then whole days up to two weeks. Past that (a long-running
+// practice window, "85362 h 1 min") show the closing date itself.
 export function closesLabel(hours, minutes, closesAt) {
-  if (hours >= 48) return closesAt ? `Voting closes ${closesAt}` : `Voting closes in ${Math.floor(hours / 24)} days`;
+  const days = Math.floor(hours / 24);
+  if (days > 14) return closesAt ? `Voting closes ${closesAt}` : `Voting closes in ${days} days`;
+  if (hours >= 48) return `Voting closes in ${days} days`;
   return `Voting closes in ${hours > 0 ? `${hours} h ${minutes} min` : `${minutes} min`}`;
 }
 
@@ -50,7 +53,8 @@ function WindowStatus({ windowInfo }) {
 
   const urgency = !expired && hours === 0 && minutes < 30;
   return (
-    <span className={`inline-flex items-center gap-1.5 text-xs font-extrabold rounded-full px-2.5 py-1 ${
+    <span title={windowInfo?.closes_at ? `Voting closes ${windowInfo.closes_at}` : undefined}
+      className={`inline-flex items-center gap-1.5 text-xs font-extrabold rounded-full px-2.5 py-1 ${
       urgency ? "bg-[#fce8e6] text-[#a1251b]" : "bg-[#fff3d1] text-[#7a4f00]"}`}>
       <Clock size={12} />
       {closesLabel(hours, minutes, windowInfo?.closes_at)}
@@ -60,7 +64,11 @@ function WindowStatus({ windowInfo }) {
 
 export default function SlotCard({ slot, currentVote, onVote, disabled, loading, windowInfo, onRevoke, revoking, availablePlayers }) {
   const [showAvailable, setShowAvailable] = useState(false);
-  const showRevoke = currentVote && windowInfo?.can_revoke;
+  // "I can't come any more" is for pulling out AFTER voting has closed, and
+  // only makes sense for someone who said they're in. While voting is open
+  // the "Can't play" button already does that job, and for a "Can't play"
+  // vote, removing it would just put the player back to "no answer yet".
+  const showRevoke = currentVote === "available" && !windowInfo?.is_open && windowInfo?.can_revoke;
   const hasTeams = slot.team_a_name && slot.team_b_name;
   const when = [
     slot.day,

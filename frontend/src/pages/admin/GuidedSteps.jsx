@@ -9,7 +9,7 @@ import { formatDateDisplay } from "../../utils/formatDate";
 import { buildWhatsAppSummary, buildPlayerListText, ACTIVE_AUCTION_KEY } from "../../utils/auctionShare";
 import { groupLabel, isStage } from "../../utils/groupLabel";
 import { groupName, wasShared, markShared } from "../../utils/week";
-import { Check, ChevronLeft, Copy, Calendar, Clock, MapPin, Plus, Users, MessageCircle } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Copy, Calendar, Clock, MapPin, Plus, Users, MessageCircle } from "lucide-react";
 import { CATEGORY_ORDER } from "../../utils/categories";
 import LineupStep from "./steps/LineupStep";
 import AttendanceTaker from "../../components/AttendanceTaker";
@@ -506,7 +506,38 @@ export default function GuidedStep() {
   const Step = STEPS[step];
   if (!Step) return <Shell stepKey="setup"><Card>Unknown step.</Card></Shell>;
   if (!overview) return <Shell stepKey={step}><LoadingState /></Shell>;
-  const match = overview.matches.find((m) => m.slot_id === slotId);
+  const matches = overview.matches || [];
+  // Opened without a match in the link (a bookmark, a typed address): with
+  // one match coming up there's nothing to ask; with several, ask which.
+  // Only a link naming a match that has gone gets the "not coming up" note.
+  const match = slotId ? matches.find((m) => m.slot_id === slotId) : matches.length === 1 ? matches[0] : null;
+  if (!slotId && !match) {
+    return (
+      <Shell stepKey={step}>
+        {matches.length ? (
+          <>
+            <Question hint="Pick the match to work on.">Which match?</Question>
+            {matches.map((m) => (
+              <Link key={m.slot_id} to={`/manage/step/${step}?slot=${m.slot_id}`}
+                className="w-full flex items-center gap-3 rounded-2xl border-2 border-brand-line bg-white hover:border-gray-300 px-4 min-h-[56px] py-2.5 mb-2 font-bold text-brand-ink">
+                <span className="flex-1">
+                  {m.label}
+                  {m.match_date && <span className="block text-sm font-semibold text-brand-muted">{formatDateDisplay(m.match_date)}</span>}
+                </span>
+                <ChevronRight size={20} className="text-brand-muted" />
+              </Link>
+            ))}
+          </>
+        ) : (
+          <>
+            <Card>No matches coming up. Set one up first.</Card>
+            <BigLink to="/manage/step/setup">Set up a match</BigLink>
+          </>
+        )}
+        <BigLink to="/manage" kind="white">Back to This week</BigLink>
+      </Shell>
+    );
+  }
   if (!match) {
     return (
       <Shell stepKey={step}>

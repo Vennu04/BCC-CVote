@@ -15,7 +15,7 @@ import { todayIst } from "../utils/formatDate";
 
 // Matches › Fixtures and Matches › Groups — the public tournament view
 // (formerly the standalone Tournament page), rendered inside Matches.jsx.
-export function TournamentView({ view }) {
+export function TournamentView({ view, onLoaded }) {
   const [teams, setTeams] = useState([]);
   const [fixtures, setFixtures] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -41,6 +41,7 @@ export function TournamentView({ view }) {
         setTeams(teamsRes.data.teams || []);
         setTournament(teamsRes.data.tournament || null);
         setFixtures(fixturesRes.data.fixtures || []);
+        onLoaded?.(teamsRes.data);
         setGroup("all");
         setError(false);
       })
