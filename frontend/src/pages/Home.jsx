@@ -8,6 +8,7 @@ import { useAuth } from "../context/AuthContext";
 import { useVoting } from "../hooks/useVoting";
 import { useMyAuction } from "../hooks/useMyAuction";
 import { Gavel, ChevronRight } from "lucide-react";
+import { hasAttendanceData } from "../utils/leaderboard";
 
 // Home — replaces Player Dashboard, Captain Dashboard and the admins' "My
 // Votes" page: a live-auction banner when there is one, my own numbers,
@@ -23,7 +24,8 @@ export default function Home() {
       .then((res) => {
         const board = res.data.leaderboard || [];
         const i = board.findIndex((e) => e.is_me);
-        if (i >= 0) setMe({ ...board[i], rank: i + 1, of: board.length });
+        // No rank until a match has counted — before that it's just name order.
+        if (i >= 0) setMe({ ...board[i], rank: hasAttendanceData(board) ? i + 1 : null, of: board.length });
       })
       .catch(() => {});
   }, []);
@@ -70,7 +72,7 @@ export default function Home() {
           <Stat value={`${voting.votedCount}/${voting.rows.length}`} label="Voted" />
           {isCaptain
             ? <Stat value={user?.matches_played ?? 0} label="Played" to="/me" />
-            : <Stat value={me ? `#${me.rank}` : "—"} label="Rank" to="/stats" />}
+            : <Stat value={me?.rank ? `#${me.rank}` : "—"} label="Rank" to="/stats" />}
         </div>
 
         <VotingSlots voting={voting} />

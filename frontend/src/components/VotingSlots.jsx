@@ -64,7 +64,7 @@ export default function VotingSlots({ voting }) {
           <p className="text-brand-muted text-sm mt-1">You'll see it here as soon as a match is set up</p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div className={`grid grid-cols-1 gap-3 ${rows.length > 1 ? "md:grid-cols-2" : ""}`}>
           {rows.map(({ slot, availability, window, available_players }) => (
             <SlotCard
               key={slot.id}
