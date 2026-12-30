@@ -122,6 +122,21 @@ export default function AdminAuction() {
     toast.success("Both captains have joined — ready to start.", { duration: 6000, icon: "🤝" });
   }, [auction, auctionId]);
 
+  // Auctions that are live or about to start, so any admin on any device can
+  // open the controls — not only the one whose browser created the auction.
+  const [liveAuctions, setLiveAuctions] = useState([]);
+  useEffect(() => {
+    if (auctionId) return undefined;
+    const load = () => api.get("/auction/live").then((r) => setLiveAuctions(r.data.auctions || [])).catch(() => {});
+    load();
+    const t = setInterval(load, 15000);
+    return () => clearInterval(t);
+  }, [auctionId]);
+  const openLiveAuction = (id) => {
+    try { localStorage.setItem(STORAGE_KEY, id); } catch { /* ignore */ }
+    setAuctionId(id);
+  };
+
   useEffect(() => {
     api.get("/admin/captains").then((res) => setCaptains(res.data || [])).catch(() => toast.error("Failed to load captains"));
   }, []);
@@ -462,6 +477,27 @@ export default function AdminAuction() {
           </div>
         </div>
 
+
+        {!auctionId && liveAuctions.length > 0 && (
+          <div className="space-y-2" data-testid="live-now">
+            {liveAuctions.map((a) => (
+              <div key={a.id} className="bg-white rounded-2xl shadow-soft p-4 ring-2 ring-[#c8102e]/30">
+                <p className="flex items-center gap-2 text-xs font-extrabold tracking-wider">
+                  {a.status === "active"
+                    ? <><span className="w-2 h-2 rounded-full bg-[#c8102e] animate-pulse" /><span className="text-[#c8102e]">LIVE NOW</span></>
+                    : <span className="text-brand-muted">NOT STARTED YET</span>}
+                  {a.is_test && <span className="text-[#7a4f00] bg-[#fff3d1] rounded-full px-2 py-0.5">Practice</span>}
+                </p>
+                <p className="font-black text-brand-ink text-lg mt-1">{a.captain_a} vs {a.captain_b}</p>
+                {a.match_label && <p className="text-sm text-brand-muted">{a.match_label}</p>}
+                <button type="button" onClick={() => openLiveAuction(a.id)}
+                  className="mt-3 w-full min-h-[48px] rounded-xl bg-brand-gold text-brand-navy font-extrabold flex items-center justify-center gap-2">
+                  <Gavel size={18} /> {a.status === "active" ? "Open the controls" : "Open — start it from here"}
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
 
         {!auctionId && slots.length > 0 && (
           <div className="card">
@@ -875,9 +911,12 @@ export default function AdminAuction() {
                       const base = auction.current_player.current_high_bid;
                       const quickAmounts = [0.5, 1, 2].map((extra) => Math.round((base + extra) * 2) / 2);
                       return (
-                        <div key={c.captain_id} className="space-y-1">
+                        <div key={c.captain_id} className="space-y-1.5 border-t border-gray-100 pt-2 first-of-type:border-0">
+                          <p className="text-sm font-bold text-gray-800 break-words">
+                            {c.name}
+                            {isCurrentLeader && <span className="ml-1.5 text-xs font-bold text-pitch-700">· leading</span>}
+                          </p>
                           <div className="flex items-center gap-2">
-                            <span className="text-sm font-medium text-gray-800 w-20 truncate">{c.name}</span>
                             <input
                               type="number"
                               step="0.5"
@@ -885,7 +924,7 @@ export default function AdminAuction() {
                               placeholder={`min ${auction.starting_price}`}
                               value={proxyAmounts[c.captain_id] || ""}
                               onChange={(e) => setProxyAmounts((prev) => ({ ...prev, [c.captain_id]: e.target.value }))}
-                              className="input-field flex-1 py-1.5 text-sm"
+                              className="input-field flex-1 min-w-0 py-1.5 text-sm"
                             />
                             <button
                               type="button"
@@ -904,7 +943,7 @@ export default function AdminAuction() {
                               {proxying === `${c.captain_id}:drop` ? "…" : "Pass"}
                             </button>
                           </div>
-                          <div className="flex items-center gap-1.5 pl-[5.5rem]">
+                          <div className="grid grid-cols-3 gap-1.5">
                             {quickAmounts.map((amt, i) => (
                               <button
                                 key={amt}
@@ -912,7 +951,7 @@ export default function AdminAuction() {
                                 onClick={() => handleProxyBid(c.captain_id, amt)}
                                 disabled={isCurrentLeader || proxying === `${c.captain_id}:bid`}
                                 title={`Bid ${amt}`}
-                                className="text-sm font-bold py-1 px-3 min-h-[44px] rounded-xl border border-gray-200 text-gray-700 bg-gray-50 hover:bg-pitch-50 hover:border-pitch-300 hover:text-pitch-700 active:scale-[0.97] disabled:opacity-40 disabled:hover:bg-gray-50 disabled:hover:border-gray-200 disabled:hover:text-brand-muted transition-all duration-150 whitespace-nowrap"
+                                className="text-sm font-bold py-1 px-2 min-h-[44px] rounded-xl border border-gray-200 text-gray-700 bg-gray-50 hover:bg-pitch-50 hover:border-pitch-300 hover:text-pitch-700 active:scale-[0.97] disabled:opacity-40 disabled:hover:bg-gray-50 disabled:hover:border-gray-200 disabled:hover:text-brand-muted transition-all duration-150 whitespace-nowrap"
                               >
                                 +{[0.5, 1, 2][i]} → {amt}
                               </button>

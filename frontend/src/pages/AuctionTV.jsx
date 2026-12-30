@@ -13,6 +13,7 @@ import SoldMoment from "../components/auction/SoldMoment";
 import AuctionSummary from "../components/auction/AuctionSummary";
 import { FloatingReactions } from "../components/auction/Reactions";
 import { LiveStatus, OnlineDot, SoundToggle } from "../components/auction/LiveBits";
+import { poolProgress } from "../utils/auctionView";
 
 // Big screen for the venue TV / projector (and, with ?overlay=1, a
 // see-through lower third for a YouTube/OBS stream). Read-only: nobody can
@@ -137,6 +138,8 @@ export default function AuctionTV() {
   const leader = cp?.current_high_bidder;
   const ins = cp?.insights || {};
   const progress = cp?.release_order;
+  const pool = poolProgress(auction);
+  const justSold = (auction.recent_sales || []).slice(0, 3);
 
   if (overlay) {
     return (
@@ -176,6 +179,14 @@ export default function AuctionTV() {
           <span className="ml-2 inline-flex items-center gap-2 text-[#ff8a99] font-extrabold tracking-wider">
             <span className="w-3 h-3 rounded-full bg-[#ff8a99] animate-pulse" /> LIVE
           </span>
+        )}
+        {auction.status === "active" && pool.total > 0 && (
+          <div className="ml-4 w-48" data-testid="tv-progress">
+            <p className="text-sm font-bold text-white/70 tabular-nums">{pool.done} of {pool.total} sold</p>
+            <div className="h-2 rounded-full bg-white/10 overflow-hidden mt-1">
+              <div className="h-full rounded-full bg-brand-gold transition-all duration-700" style={{ width: `${(pool.done / pool.total) * 100}%` }} />
+            </div>
+          </div>
         )}
         <div className="ml-auto flex items-center gap-3">
           <LiveStatus connection={connection} watching={auction.presence?.watching} />
@@ -254,12 +265,27 @@ export default function AuctionTV() {
           budget={auction.points_budget} align="right" lastName={lastName} />
       </main>
 
-      {auction.status === "active" && auction.upcoming?.length > 0 && (
+      {auction.status === "active" && (justSold.length > 0 || auction.upcoming?.length > 0) && (
         <footer className="px-6 pb-5 flex items-center gap-3 text-xl overflow-hidden">
-          <span className="font-extrabold text-brand-gold shrink-0">Coming up</span>
-          {auction.upcoming.slice(0, 6).map((p) => (
-            <span key={p.id} className="rounded-full bg-white/10 px-4 py-1.5 font-bold whitespace-nowrap">{p.name}</span>
-          ))}
+          {justSold.length > 0 && (
+            <>
+              <span className="font-extrabold text-[#4ade80] shrink-0">Just sold</span>
+              {justSold.map((p, i) => (
+                <span key={`${p.name}-${i}`} className="rounded-full bg-white/10 px-4 py-1.5 font-bold whitespace-nowrap">
+                  {p.name} <span className="text-white/60">→ {p.to_team || p.to_name}</span>
+                </span>
+              ))}
+              {auction.upcoming?.length > 0 && <span className="w-px h-8 bg-white/20 shrink-0 mx-1" aria-hidden="true" />}
+            </>
+          )}
+          {auction.upcoming?.length > 0 && (
+            <>
+              <span className="font-extrabold text-brand-gold shrink-0">Coming up</span>
+              {auction.upcoming.slice(0, justSold.length ? 3 : 6).map((p) => (
+                <span key={p.id} className="rounded-full bg-white/10 px-4 py-1.5 font-bold whitespace-nowrap">{p.name}</span>
+              ))}
+            </>
+          )}
         </footer>
       )}
     </div>

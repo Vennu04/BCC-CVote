@@ -23,6 +23,8 @@ import {
 } from "../utils/turnAlert";
 import { CATEGORY_LABELS as GROUP_LABELS, CATEGORY_ORDER, CATEGORIES } from "../utils/categories";
 import CategoryTag from "../components/CategoryTag";
+import { mySide, bidTrail } from "../utils/auctionView";
+import { stillNeeded } from "../utils/upcoming";
 
 
 // Fixed order/labels for every auction — not derived from the data, so a
@@ -153,6 +155,87 @@ function GroupProgress({ auction }) {
         );
       })}
     </ol>
+  );
+}
+
+// "Royals 8.5 → You 9 → Royals 9.5" — the back-and-forth on the player up now.
+function BidTrail({ trail, compact = false }) {
+  if (!trail.length) return null;
+  const shown = compact ? trail.slice(-3) : trail.slice(-6);
+  return (
+    <ol aria-label="Bids on this player" className="flex flex-wrap items-center gap-1 text-xs font-bold">
+      {trail.length > shown.length && <li className="text-brand-muted">…</li>}
+      {shown.map((b, i) => (
+        <li key={i} className="flex items-center gap-1">
+          {i > 0 && <span className="text-brand-muted" aria-hidden="true">→</span>}
+          <span className={`rounded-full px-2 py-0.5 ${b.voided ? "bg-brand-ground text-brand-muted line-through" : b.mine ? "bg-brand-navy text-white" : "bg-brand-ground text-brand-ink"}`}>
+            {compact ? b.who.split(" ")[0] : b.who}{b.amount != null && ` ${b.amount}`}
+          </span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+// The other captain at a glance: points left and how many more of this
+// group they still need. Hidden from spectators (no points).
+function RivalLine({ rival, quotas, category }) {
+  if (!rival || rival.points_remaining == null) return null;
+  const need = category ? stillNeeded(rival, quotas, category) : null;
+  return (
+    <p className="text-xs text-brand-muted" data-testid="rival-line">
+      <span className="font-bold text-brand-ink">{rival.name}</span>: {rival.points_remaining} pts left
+      {need != null && <> · {need > 0 ? `needs ${need} more ${CATEGORIES[category]?.short || ""}` : `${CATEGORIES[category]?.short || "group"} full`}</>}
+    </p>
+  );
+}
+
+// Before the start: who's here, and what each captain will be picking.
+function Lobby({ auction, me, onSeeOrder }) {
+  const quotas = CATEGORY_ORDER.map((g) => [g, auction.group_quotas?.[g] || 0]).filter(([, q]) => q > 0);
+  const caps = [[auction.captain_a, auction.captain_a_joined], [auction.captain_b, auction.captain_b_joined]];
+  return (
+    <div className="card text-center py-6" data-testid="lobby">
+      <p className="font-display font-extrabold uppercase text-2xl text-brand-ink">Starting soon</p>
+      <p className="text-sm text-brand-muted mt-1">The admin starts the clock — the first player comes up by itself.</p>
+      <div className="flex items-center justify-center gap-4 mt-4 flex-wrap">
+        {caps.map(([c, joined]) => c && (
+          <span key={c.captain_id} className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-bold ${joined ? "bg-pitch-50 text-pitch-700" : "bg-brand-ground text-brand-muted"}`}>
+            {joined ? <Check size={14} strokeWidth={3} /> : <span className="w-2 h-2 rounded-full bg-gray-300" />}
+            {c.name}{me && c.captain_id === me.captain_id ? " (you)" : ""} · {joined ? "here" : "joining…"}
+          </span>
+        ))}
+      </div>
+      {quotas.length > 0 && (
+        <div className="mt-5">
+          <p className="text-xs font-extrabold uppercase tracking-wide text-brand-muted">{me ? "You'll pick" : "Each captain picks"}</p>
+          <div className="flex flex-wrap justify-center gap-1.5 mt-1.5">
+            {quotas.map(([g, q]) => (
+              <span key={g} className={`rounded-full px-2.5 py-1 text-xs font-extrabold ${CATEGORIES[g]?.chip || "bg-brand-ground"}`}>{q} × {CATEGORIES[g]?.short || g}</span>
+            ))}
+          </div>
+          <p className="text-xs text-brand-muted mt-2">{auction.points_budget} points each · base price {auction.starting_price} is free</p>
+        </div>
+      )}
+      <button type="button" onClick={onSeeOrder} className="mt-4 text-sm font-bold text-brand-navy underline underline-offset-2 min-h-[44px] px-2">
+        See the order players come up ›
+      </button>
+    </div>
+  );
+}
+
+function AuctionSkeleton() {
+  return (
+    <div className="min-h-screen bg-brand-ground" aria-busy="true" aria-label="Loading auction">
+      <Navbar />
+      <div className="bg-brand-navy h-32" />
+      <div className="max-w-3xl mx-auto px-4 py-4 space-y-3.5 animate-pulse">
+        <div className="h-8 rounded-lg bg-white" />
+        <div className="h-48 rounded-3xl bg-white" />
+        <div className="h-24 rounded-2xl bg-white" />
+        <div className="h-32 rounded-2xl bg-white" />
+      </div>
+    </div>
   );
 }
 
@@ -333,14 +416,7 @@ export default function Auction() {
     setNotifPermission(result);
   };
 
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-brand-ground">
-        <Navbar />
-        <div className="max-w-3xl mx-auto px-4 py-8 text-brand-muted text-sm">Loading auction…</div>
-      </div>
-    );
-  }
+  if (loading) return <AuctionSkeleton />;
 
   if (!auction && blocked) {
     // The link opened fine but this account can't see the auction (only its
@@ -409,6 +485,12 @@ export default function Auction() {
   const myCaptainSummary = isParticipant
     ? (auction.captain_a?.captain_id === user?.id ? auction.captain_a : auction.captain_b)
     : null;
+  const { rival } = mySide(auction, user?.id);
+  const cp = auction.current_player;
+  const trail = bidTrail(auction.bid_feed, cp?.id, myCaptainSummary?.name);
+  const leaderLabel = cp?.current_high_bidder
+    ? (iAmCurrentLeader ? "You" : cp.current_high_bidder)
+    : null;
   const showAllUpcoming = () => {
     setActivePanel("pool");
     requestAnimationFrame(() => panelTabsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
@@ -445,8 +527,11 @@ export default function Auction() {
       <div className="max-w-3xl mx-auto px-4 py-4 space-y-3.5">
         {auction.status === "active" && <GroupProgress auction={auction} />}
         {needsMyTurn && (
-          <div className="flex items-center gap-2 bg-brand-gold text-brand-navy rounded-2xl px-4 py-3 text-[15px] font-extrabold animate-pulse">
-            <Zap size={18} className="shrink-0" />
+          <div role="alert" className="flex items-center gap-2 bg-brand-gold text-brand-navy rounded-2xl px-4 py-3 text-[15px] font-extrabold ring-2 ring-brand-navy/20">
+            <span className="relative flex shrink-0" aria-hidden="true">
+              <span className="absolute inline-flex h-full w-full rounded-full bg-brand-navy opacity-40 animate-ping" />
+              <Zap size={18} className="relative" />
+            </span>
             {auction.current_player?.current_high_bidder
               ? `${auction.current_player.current_high_bidder} just bid ${auction.current_player.current_high_bid} on ${auction.current_player?.name} — your move!`
               : `${auction.current_player?.name} is up — bid or drop now!`}
@@ -456,24 +541,22 @@ export default function Auction() {
           <button
             type="button"
             onClick={handleEnableNotifications}
-            className="flex items-center gap-2 text-sm font-bold text-brand-navy border-2 border-brand-navy rounded-xl px-3 min-h-[44px] hover:bg-white w-fit"
+            className="flex items-center gap-1.5 text-xs font-bold text-brand-navy bg-white shadow-soft rounded-full px-3 min-h-[36px] hover:bg-brand-ground w-fit"
           >
-            <Bell size={14} /> Enable turn alerts (notifies you even if you switch apps)
+            <Bell size={13} /> Ping me when it's my turn
           </button>
         )}
         {auction.is_test && (
-          <div className="flex items-center gap-2 bg-[#fff3d1] text-[#7a4f00] rounded-2xl px-4 py-2.5 text-sm font-bold">
-            <FlaskConical size={16} /> PRACTICE AUCTION — no real votes, budgets, or player stats are affected
-          </div>
+          <p className="flex items-center gap-1.5 bg-[#fff3d1] text-[#7a4f00] rounded-full px-3 py-1.5 text-xs font-bold w-fit">
+            <FlaskConical size={13} /> Practice — nothing real changes
+          </p>
         )}
         {auction.spectator && auction.status !== "completed" && (
           <div className="flex items-center gap-2 bg-white text-brand-navy rounded-2xl px-4 py-3 text-sm font-bold shadow-soft">
             <Eye size={16} className="shrink-0" /> You're watching live. Only the two captains bid — points stay private.
           </div>
         )}
-        {auction.status === "pending" && (
-          <div className="card text-center py-8 text-brand-muted font-semibold">Waiting for the admin to start the auction…</div>
-        )}
+        {auction.status === "pending" && <Lobby auction={auction} me={myCaptainSummary} onSeeOrder={showAllUpcoming} />}
         {auction.status === "completed" && (
           <div className="flex items-center gap-2 bg-pitch-50 text-pitch-800 rounded-2xl px-4 py-3 text-sm font-bold">
             <Trophy size={18} /> Auction complete — final rosters below.
@@ -511,6 +594,12 @@ export default function Auction() {
                     </span>
                   )}
                 </div>
+                {(trail.length > 0 || (isParticipant && rival)) && (
+                  <div className="mt-2.5 space-y-1.5">
+                    <BidTrail trail={trail} />
+                    {isParticipant && <RivalLine rival={rival} quotas={auction.group_quotas} category={cp.category} />}
+                  </div>
+                )}
                 {auction.countdown && (
                   <div className="border-t border-brand-line mt-3 pt-3 text-brand-navy">
                     <BidClock countdown={auction.countdown} clockOffset={clockOffset} tick={isParticipant}
@@ -557,8 +646,6 @@ export default function Auction() {
         {auction.status !== "completed" && (
           <div className="flex justify-center overflow-x-auto scroll-touch"><ReactionBar onReact={sendReaction} /></div>
         )}
-
-        {auction.status !== "completed" && <FairnessBanner />}
 
         <div ref={panelTabsRef} className="flex gap-1 bg-white rounded-2xl shadow-soft p-1 overflow-x-auto scroll-touch scroll-mt-20" role="tablist">
           {panels.map((p) => (
@@ -608,13 +695,29 @@ export default function Auction() {
           </>
         )}
         {panel === "chat" && <AuctionChat chatFeed={auction.chat_feed} currentUserId={user?.id} onSend={sendChatMessage} sending={sendingChat} />}
-        {panel === "rules" && <AuctionRulesNote auction={auction} />}
+        {panel === "rules" && (
+          <>
+            {auction.status !== "completed" && <FairnessBanner />}
+            <AuctionRulesNote auction={auction} />
+          </>
+        )}
         {panel !== "feed" && auction.status === "completed" && <ReleaseOrderLog auctionId={id} />}
 
         {auction.status === "active" && auction.current_player && (
           <div className="sticky bottom-[calc(66px+env(safe-area-inset-bottom,0px))] lg:bottom-4 z-30 bg-white rounded-3xl shadow-soft-lg ring-1 ring-brand-line p-3.5">
                 {canBid ? (
                   <div className="space-y-2.5">
+                    {/* The player and price stay in view: on a phone this bar
+                        covers the big player card above. */}
+                    <div className="flex items-center gap-2 min-w-0" data-testid="bid-bar-player">
+                      <CategoryTag category={cp.category} className="shrink-0 whitespace-nowrap" />
+                      <span className="font-extrabold text-brand-ink truncate min-w-0">{cp.name}</span>
+                      <span className="ml-auto shrink-0 text-right leading-tight">
+                        <span key={`${cp.current_high_bidder}:${cp.current_high_bid}`} className="font-display font-extrabold text-2xl text-brand-navy tabular-nums animate-bid-pop">{cp.current_high_bid}</span>
+                        <span className={`block text-[11px] font-bold ${iAmCurrentLeader ? "text-pitch-700" : "text-brand-muted"}`}>{leaderLabel ? `${leaderLabel} lead${leaderLabel === "You" ? "" : "s"}` : "no bid yet"}</span>
+                      </span>
+                    </div>
+                    {trail.length > 1 && <BidTrail trail={trail} compact />}
                     {auction.countdown && (
                       <BidClock size="bar" countdown={auction.countdown} clockOffset={clockOffset}
                         waitingOn={auction.countdown.waiting_on === user?.id ? "you" : [auction.captain_a, auction.captain_b].find((c) => c?.captain_id === auction.countdown.waiting_on)?.name} />
@@ -632,6 +735,7 @@ export default function Auction() {
                         <div className="h-2.5 rounded-full bg-brand-ground overflow-hidden mt-1">
                           <div className="h-full rounded-full bg-brand-gold" style={{ width: `${Math.max(0, Math.min(100, (myRemaining / auction.points_budget) * 100))}%` }} />
                         </div>
+                        <div className="mt-1"><RivalLine rival={rival} quotas={auction.group_quotas} category={cp.category} /></div>
                       </div>
                     )}
                     {/* Tap to raise instead of typing — native number spinners don't show on
