@@ -1,15 +1,17 @@
 import { useEffect, useState } from "react";
-import CategoryTag from "./CategoryTag";
 import { CATEGORY_ORDER } from "../utils/categories";
 import { groupName } from "../utils/week";
-import { Check, X } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, X } from "lucide-react";
 
-// The match's players by group. Each row has a group dropdown; tick several
+// The match's players by group. Each row has a "Move…" dropdown; tick several
 // rows to change them together. `onMove(ids, group, usual)` — usual = also
 // make it their usual group. extra: [[value, text]] actions besides groups.
+// Even groups start folded (nothing to do there); a group that turns odd
+// opens by itself unless the admin has folded or opened it by hand.
 export default function GroupBoard({ players, onMove, extra = [], onExtra, disabled, allowUsual = true, showEmpty = false, renderAdd }) {
   const [ticked, setTicked] = useState(new Set());
   const [usual, setUsual] = useState(false);
+  const [opened, setOpened] = useState({}); // group -> true/false once toggled by hand
   const ids = players.map((p) => p.id).join(",");
   useEffect(() => { // someone who left the list can't stay ticked
     const here = new Set(ids.split(","));
@@ -35,15 +37,24 @@ export default function GroupBoard({ players, onMove, extra = [], onExtra, disab
         if (!here.length && !(g && showEmpty)) return null;
         const odd = !g || here.length % 2 === 1;
         const all = here.every((p) => ticked.has(p.id));
+        const key = g || "none";
+        const open = here.length === 0 || (opened[key] ?? (odd || here.some((p) => ticked.has(p.id))));
         return (
-          <section key={g || "none"} className={`bg-white rounded-2xl shadow-soft mb-3 overflow-hidden ${odd ? "ring-2 ring-amber-300" : ""}`} aria-label={g ? groupName(g) : "No group"}>
-            <div className="flex items-center gap-2 px-3 py-2 border-b border-brand-line">
-              <CategoryTag category={g} />
-              <span className="flex-1 font-extrabold text-brand-ink">{g ? groupName(g) : "No group yet"} · {here.length}</span>
+          <section key={key} id={g ? `group-${g}` : undefined} className={`bg-white rounded-2xl shadow-soft mb-3 overflow-hidden scroll-mt-20 ${odd ? "ring-2 ring-amber-300" : ""}`} aria-label={g ? groupName(g) : "No group"}>
+            <div className={`flex items-center gap-2 px-3 py-2 ${open ? "border-b border-brand-line" : ""}`}>
+              {here.length > 0 ? (
+                <button type="button" aria-expanded={open} onClick={() => setOpened((o) => ({ ...o, [key]: !open }))}
+                  className="flex-1 min-w-0 flex items-center gap-1.5 min-h-[44px] text-left font-extrabold text-brand-ink">
+                  {open ? <ChevronUp size={18} className="shrink-0 text-brand-muted" /> : <ChevronDown size={18} className="shrink-0 text-brand-muted" />}
+                  <span>{g ? groupName(g) : "No group yet"} · {here.length}</span>
+                </button>
+              ) : (
+                <span className="flex-1 min-h-[44px] flex items-center font-extrabold text-brand-ink">{g ? groupName(g) : "No group yet"} · 0</span>
+              )}
               <span className={`text-xs font-extrabold ${odd ? "text-[#7a4f00] bg-[#fff3d1] rounded-full px-2 py-0.5" : "text-pitch-700"}`}>{!g ? "needs a group" : odd ? "odd" : "even"}</span>
-              {!disabled && here.length > 0 && <button type="button" className="min-h-[44px] px-2 text-sm font-bold text-brand-navy" onClick={() => setMany(here, !all)}>{all ? "Untick" : "Tick all"}</button>}
+              {!disabled && open && here.length > 0 && <button type="button" className="min-h-[44px] px-2 text-sm font-bold text-brand-navy" onClick={() => setMany(here, !all)}>{all ? "Untick" : "Tick all"}</button>}
             </div>
-            <ul className="divide-y divide-brand-line">
+            {open && <ul className="divide-y divide-brand-line">
               {here.map((p) => {
                 const on = ticked.has(p.id);
                 return (
@@ -51,19 +62,22 @@ export default function GroupBoard({ players, onMove, extra = [], onExtra, disab
                     <label className="flex-1 min-w-0 flex items-center gap-3 pl-3 py-1.5 min-h-[52px] cursor-pointer">
                       <input type="checkbox" className="peer sr-only" checked={on} disabled={disabled} onChange={() => setMany([p], !on)} />
                       <span aria-hidden="true" className={`w-6 h-6 shrink-0 rounded-lg border-2 grid place-items-center peer-focus-visible:ring-2 peer-focus-visible:ring-brand-gold ${on ? "bg-brand-navy border-brand-navy text-white" : "border-gray-300"}`}>{on && <Check size={15} strokeWidth={3} />}</span>
-                      <span className="min-w-0"><span className="block font-bold text-brand-ink truncate">{p.name}</span>
+                      <span className="min-w-0"><span className="block font-bold text-brand-ink break-words">{p.name}</span>
                         {p.home !== p.group && <span className="block text-xs font-semibold text-[#7a4f00]">{p.home ? `usually ${groupName(p.home)}` : "no usual group"}</span>}</span>
                     </label>
-                    <select aria-label={`Group for ${p.name}`} disabled={disabled} value={g || ""} onChange={(e) => apply([p.id], e.target.value)}
-                      className="shrink-0 w-[9.75rem] min-h-[44px] rounded-xl border border-brand-line bg-white pl-2 pr-0 text-sm font-bold text-brand-navy disabled:opacity-60">
-                      {!g && <option value="">Pick…</option>}
-                      {CATEGORY_ORDER.map((c) => <option key={c} value={c}>{groupName(c)}</option>)}
+                    {/* The section already says which group they're in, so the
+                        dropdown only needs to say what it does — that leaves
+                        the row's width for the name. */}
+                    <select aria-label={`Group for ${p.name}`} disabled={disabled} value="" onChange={(e) => apply([p.id], e.target.value)}
+                      className="shrink-0 w-[6.5rem] min-h-[44px] rounded-xl border border-brand-line bg-white pl-2 pr-0 text-sm font-bold text-brand-navy disabled:opacity-60">
+                      <option value="">{g ? "Move…" : "Pick…"}</option>
+                      {CATEGORY_ORDER.filter((c) => c !== g).map((c) => <option key={c} value={c}>{groupName(c)}</option>)}
                       {extra.map(([v, text]) => <option key={v} value={v}>{text}</option>)}
                     </select>
                   </li>
                 );
               })}
-            </ul>
+            </ul>}
             {g && renderAdd && renderAdd(g)}
           </section>
         );

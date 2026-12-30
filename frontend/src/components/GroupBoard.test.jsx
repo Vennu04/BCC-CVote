@@ -34,4 +34,19 @@ describe("GroupBoard", () => {
     expect(screen.getByLabelText("Group for Dev").disabled).toBe(true);
     expect(screen.queryByText("Tick all")).toBeNull();
   });
+  it("folds even groups and opens odd ones", () => {
+    const even = [P("1", "Asha", "power"), P("2", "Bala", "power"), P("3", "Dev", "classic")];
+    render(<GroupBoard players={even} onMove={vi.fn()} onExtra={vi.fn()} />);
+    expect(screen.queryByLabelText("Group for Asha")).toBeNull(); // Power has 2: folded
+    expect(screen.getByLabelText("Group for Dev")).toBeTruthy(); // Classic has 1: open
+    fireEvent.click(screen.getByRole("button", { name: /Power All-rounders · 2/ }));
+    expect(screen.getByLabelText("Group for Asha")).toBeTruthy();
+  });
+  it("the row dropdown says Move and leaves out the group they're already in", () => {
+    setup();
+    const select = screen.getByLabelText("Group for Dev");
+    expect(select.value).toBe("");
+    expect(select.options[0].text).toBe("Move…");
+    expect([...select.options].map((o) => o.value)).not.toContain("classic");
+  });
 });

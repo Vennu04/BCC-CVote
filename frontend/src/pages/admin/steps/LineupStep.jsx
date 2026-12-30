@@ -3,7 +3,6 @@ import { useNavigate } from "react-router-dom";
 import toast from "react-hot-toast";
 import api from "../../../utils/api";
 import CaptainPicker from "../../../components/CaptainPicker";
-import CategoryTag from "../../../components/CategoryTag";
 import GroupBoard from "../../../components/GroupBoard";
 import PlayerDropdown from "../../../components/PlayerDropdown";
 import { LoadingState } from "../../../components/LoadingState";
@@ -165,11 +164,13 @@ export default function LineupStep({ match, reload }) {
       <h3 className="font-black text-brand-ink mb-2">3 · Groups</h3>
       <div className="grid grid-cols-5 gap-1.5 mb-2" aria-label="Players in each group" aria-live="polite">
         {CATEGORY_ORDER.map((g) => (
-          <div key={g} className={`bg-white rounded-2xl shadow-soft py-2 text-center ${counts[g] % 2 ? "ring-2 ring-red-500" : ""}`}>
+          // Tap a count to jump to that group's list below.
+          <a key={g} href={`#group-${g}`} onClick={(e) => { e.preventDefault(); document.getElementById(`group-${g}`)?.scrollIntoView({ behavior: "smooth", block: "start" }); }}
+            className={`bg-white rounded-2xl shadow-soft py-2 px-0.5 text-center ${counts[g] % 2 ? "ring-2 ring-red-500" : ""}`}>
             <span className="block font-display font-extrabold text-3xl leading-none tabular-nums text-brand-navy">{counts[g]}</span>
-            <span className="block mt-1"><CategoryTag category={g} /></span>
+            <span className="block mt-1 text-[11px] font-bold leading-tight text-brand-ink">{groupName(g)}</span>
             <span className={`block text-xs font-extrabold ${counts[g] % 2 ? "text-[#b42318]" : "text-pitch-700"}`}>{counts[g] % 2 ? "odd" : "even"}</span>
-          </div>
+          </a>
         ))}
       </div>
       <p className="text-center font-bold text-brand-ink mb-3">{playing.length} players{playing.length % 2 ? "" : ` · ${playing.length / 2} a side`}</p>

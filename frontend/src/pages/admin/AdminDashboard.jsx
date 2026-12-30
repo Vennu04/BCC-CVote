@@ -158,7 +158,7 @@ export default function VotesInsights() {
             <section>
               <h2 className="text-xs font-black uppercase tracking-wider text-brand-muted mb-2">Matches</h2>
               {visibleSlots.length === 0 ? (
-                <p className="bg-white rounded-2xl shadow-soft px-4 py-6 text-center text-sm text-brand-muted">No match slots to show.</p>
+                <p className="bg-white rounded-2xl shadow-soft px-4 py-6 text-center text-sm text-brand-muted">No matches to show.</p>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   {visibleSlots.map((slot) => (
