@@ -203,3 +203,26 @@ def test_stream_stamps_the_time_it_is_sent_not_when_it_was_built(client, admin_h
     second = _first_event(client, cap_b, auction_id)
     gap = datetime.fromisoformat(second["server_now_iso"]) - datetime.fromisoformat(first["server_now_iso"])
     assert gap.total_seconds() >= 1.5
+
+
+def test_bid_feed_names_the_player_and_recent_sales_list_newest_first(client, admin_headers, auth_header, make_user, make_auction_setup):
+    auction_id, cap_a, cap_b, setup = _setup(client, admin_headers, auth_header, make_auction_setup)
+    first = _get(client, admin_headers, auction_id)["current_player"]
+    client.post(f"/api/auction/{auction_id}/bid", json={"amount": 9}, headers=cap_a)
+    state = _get(client, admin_headers, auction_id)
+    assert state["bid_feed"][-1]["player_id"] == first["id"]
+    assert state["recent_sales"] == []
+
+    client.post(f"/api/auction/{auction_id}/drop", headers=cap_b)  # sold to A
+    second = _get(client, admin_headers, auction_id)["current_player"]
+    client.post(f"/api/auction/{auction_id}/bid", json={"amount": 8.5}, headers=cap_b)
+    client.post(f"/api/auction/{auction_id}/drop", headers=cap_a)  # sold to B
+
+    sales = _get(client, admin_headers, auction_id)["recent_sales"]
+    assert [s["name"] for s in sales] == [second["name"], first["name"]]
+    assert sales[0]["to_name"] == setup["captain_b"]["name"]
+    assert "price" not in sales[0]
+
+    seen = _get(client, auth_header(make_user("player", "FAN2", "pw")), auction_id)
+    assert seen["recent_sales"] == sales
+    assert all(b["amount"] is None for b in seen["bid_feed"])

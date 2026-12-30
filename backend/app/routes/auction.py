@@ -1396,6 +1396,8 @@ def build_auction_payload(auction_id):
             "action": b["action"],
             "amount": b.get("amount"),
             "auto": b.get("auto", False),
+            # Lets the bid screen show the back-and-forth on the player up now.
+            "player_id": b.get("player_id"),
             "player_name": users_map.get(players_by_id.get(b["player_id"], {}).get("user_id", ""), {}).get("name", "?"),
             "created_at": format_ist(b["created_at"]),
         } for b in bids]
@@ -1459,6 +1461,18 @@ def build_auction_payload(auction_id):
                     "attendance_percentage": u.get("attendance_percentage"),
                 })
 
+    # Last few players resolved, newest first, for the TV's "just sold" strip.
+    # Names and teams only (no prices), so it's safe for spectators as is.
+    recent_sales = []
+    for p in sorted((p for p in players if p.get("sold_to") and p.get("sold_at")),
+                    key=lambda p: p["sold_at"], reverse=True)[:5]:
+        recent_sales.append({
+            "name": users_map.get(p["user_id"], {}).get("name", "?"),
+            "category": p["category"],
+            "to_name": captain_name(p["sold_to"]),
+            "to_team": users_map.get(p["sold_to"], {}).get("team_name", ""),
+        })
+
     return {
         "id": auction_id,
         "status": auction["status"],
@@ -1477,6 +1491,7 @@ def build_auction_payload(auction_id):
         "captain_a": captain_summary(auction["captain_a_id"]),
         "captain_b": captain_summary(auction["captain_b_id"]),
         "bid_feed": bid_feed,
+        "recent_sales": recent_sales,
         "chat_feed": chat_feed,
         "auto_release_category": auction.get("auto_release_category"),
         "is_paused": auction.get("is_paused", False),
