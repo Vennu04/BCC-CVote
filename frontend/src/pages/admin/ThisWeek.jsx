@@ -46,7 +46,7 @@ export default function ThisWeek() {
 
   const openStep = (step) => {
     if (step.state === "locked") return toast(step.lock);
-    navigate(`/manage/step/${step.key}?slot=${selected.slot_id}`);
+    navigate(step.to || `/manage/step/${step.key}?slot=${selected.slot_id}`);
   };
 
   const actions = (

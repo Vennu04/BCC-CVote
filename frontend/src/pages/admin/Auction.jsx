@@ -3,6 +3,7 @@ import { Link, useLocation } from "react-router-dom";
 import api from "../../utils/api";
 import toast from "react-hot-toast";
 import Navbar from "../../components/Navbar";
+import { canRunAuctions } from "../../utils/roles";
 import ManageHeader from "../../components/ManageHeader";
 import AuctionRulesNote from "../../components/AuctionRulesNote";
 import ConfirmedPlayersPanel from "../../components/ConfirmedPlayersPanel";
@@ -41,7 +42,28 @@ export function auctionCreatedMessage(groupCounts) {
   return parts.length ? `Auction created — ${total} players: ${parts.join(" · ")}` : "Auction created";
 }
 
+// Only admins who may run auctions get the controls (the server refuses the
+// rest anyway); others get a plain explanation instead of a broken page.
 export default function AdminAuction() {
+  const { user } = useAuth();
+  if (!canRunAuctions(user)) {
+    return (
+      <div className="min-h-screen bg-brand-ground">
+        <Navbar />
+        <div className="max-w-xl mx-auto px-4 py-10">
+          <div className="bg-white rounded-2xl shadow-soft p-5 text-center">
+            <p className="font-black text-brand-ink text-lg">You can't run auctions</p>
+            <p className="text-brand-muted text-sm mt-1">Live auctions are run by the admins who have “Can run auctions” switched on (All tools › Admins). An auction done offline can still be recorded from the match on Matches.</p>
+            <Link to="/manage" className="btn-secondary inline-block mt-4">Back to This week</Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+  return <AdminAuctionControls />;
+}
+
+function AdminAuctionControls() {
   const location = useLocation();
   // "Practice" sub-tab = this page scrolled to the rehearsal card.
   useEffect(() => {

@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, Navigate, useParams } from "react-router-dom";
 import toast from "react-hot-toast";
 import Navbar from "../components/Navbar";
 import AuctionRulesNote from "../components/AuctionRulesNote";
@@ -417,6 +417,12 @@ export default function Auction() {
   };
 
   if (loading) return <AuctionSkeleton />;
+
+  // Opened by someone who may not see this live auction (a direct link):
+  // back to Matches, where the final teams appear once the auction is over.
+  if (!auction && blocked === "forbidden") {
+    return <Navigate to="/matches" replace state={{ notice: "A live auction is only open to its two captains and the auction admins." }} />;
+  }
 
   if (!auction && blocked) {
     // The link opened fine but this account can't see the auction (only its

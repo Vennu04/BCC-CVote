@@ -8,7 +8,10 @@ export const ACTIVE_AUCTION_KEY = "bcc_active_auction_id";
 export function buildWhatsAppSummary(auction) {
   const teamBlock = (label, captain) => {
     const heading = captain.team_name ? `${label} — ${captain.team_name}` : label;
-    const lines = [`*${heading}*`, `Captain: ${captain.name}`, ""];
+    // Jersey colour comes from the team's tournament entry (Tournaments ›
+    // Teams, or filled in by an offline import).
+    const lines = [`*${heading}*`, ...(captain.jersey ? [`Jersey: ${captain.jersey}`] : []),
+      ...(captain.name ? [`Captain: ${captain.name}`] : []), ""];
     (captain.roster || []).forEach((p, i) => lines.push(`${i + 1}. ${p.name}`));
     return lines.join("\n").trim();
   };

@@ -91,17 +91,23 @@ def test_idle_countdown_shows_before_anyone_acts(client, admin_headers, auth_hea
     assert cd["kind"] == "idle" and cd["seconds"] == 30 and cd["ends_at_iso"]
 
 
-def test_spectator_sees_the_show_but_no_numbers(client, admin_headers, auth_header, make_user, make_auction_setup):
-    auction_id, cap_a, _, _ = _setup(client, admin_headers, auth_header, make_auction_setup)
+def test_live_auction_is_private_then_everyone_sees_the_final_teams(client, admin_headers, auth_header, make_user, make_auction_setup):
+    """Only the two captains and auction admins see a live auction; once it's
+    completed anyone signed in sees the final teams -- with no numbers."""
+    auction_id, cap_a, cap_b, _ = _setup(client, admin_headers, auth_header, make_auction_setup)
     client.post(f"/api/auction/{auction_id}/bid", json={"amount": 10}, headers=cap_a)
     fan = auth_header(make_user("player", "FAN", "pw"))
-    view = _get(client, fan, auction_id)
-    assert view["spectator"] is True
-    assert view["current_player"]["current_high_bidder"] == "Captain A"
-    assert view["current_player"]["current_high_bid"] is None
-    assert all(b["amount"] is None for b in view["bid_feed"])
-    assert view["captain_b"]["points_remaining"] is None
+    assert client.get(f"/api/auction/{auction_id}", headers=fan).status_code == 403
+    assert client.get(f"/api/auction/{auction_id}/stream", headers=fan).status_code == 403
+    assert client.get(f"/api/auction/{auction_id}/release-log", headers=fan).status_code == 403
     assert _get(client, cap_a, auction_id).get("spectator") is None
+    client.post(f"/api/auction/{auction_id}/drop", headers=cap_b)
+    client.post(f"/api/admin/auction/{auction_id}/close", headers=admin_headers)
+    view = _get(client, fan, auction_id)
+    assert view["status"] == "completed" and view["spectator"] is True
+    assert view["captain_b"]["points_remaining"] is None
+    assert all(b["amount"] is None for b in view["bid_feed"])
+    assert any(p["name"] for p in view["captain_a"]["roster"])
 
 
 def test_admin_can_cancel_the_last_bid(client, admin_headers, auth_header, make_auction_setup):
@@ -128,10 +134,11 @@ def test_cancel_needs_a_bid(client, admin_headers, auth_header, make_auction_set
 def test_reactions_and_presence(client, admin_headers, auth_header, make_user, make_auction_setup):
     auction_id, cap_a, _, _ = _setup(client, admin_headers, auth_header, make_auction_setup)
     fan = auth_header(make_user("player", "FAN", "pw"))
-    assert client.post(f"/api/auction/{auction_id}/react", json={"emoji": "🔥"}, headers=fan).status_code == 201
-    assert client.post(f"/api/auction/{auction_id}/react", json={"emoji": "💩"}, headers=fan).status_code == 400
+    assert client.post(f"/api/auction/{auction_id}/react", json={"emoji": "🔥"}, headers=fan).status_code == 403
+    assert client.post(f"/api/auction/{auction_id}/react", json={"emoji": "🔥"}, headers=cap_a).status_code == 201
+    assert client.post(f"/api/auction/{auction_id}/react", json={"emoji": "💩"}, headers=cap_a).status_code == 400
     _get(client, cap_a, auction_id)
-    state = _get(client, fan, auction_id)
+    state = _get(client, admin_headers, auction_id)
     assert [r["emoji"] for r in state["reactions"]] == ["🔥"]
     assert state["presence"]["captain_a_online"] is True
     assert state["presence"]["captain_b_online"] is False
@@ -139,10 +146,12 @@ def test_reactions_and_presence(client, admin_headers, auth_header, make_user, m
 
 
 def test_live_list(client, admin_headers, auth_header, make_user, make_auction_setup):
-    auction_id, _, _, _ = _setup(client, admin_headers, auth_header, make_auction_setup)
+    auction_id, cap_a, _, _ = _setup(client, admin_headers, auth_header, make_auction_setup)
     fan = auth_header(make_user("player", "FAN", "pw"))
-    live = client.get("/api/auction/live", headers=fan).get_json()["auctions"]
-    assert [a["id"] for a in live] == [auction_id]
+    assert client.get("/api/auction/live", headers=fan).get_json()["auctions"] == []
+    for who in (admin_headers, cap_a):
+        live = client.get("/api/auction/live", headers=who).get_json()["auctions"]
+        assert [a["id"] for a in live] == [auction_id]
     assert live[0]["captain_a"] == "Captain A"
 
 
@@ -223,6 +232,5 @@ def test_bid_feed_names_the_player_and_recent_sales_list_newest_first(client, ad
     assert sales[0]["to_name"] == setup["captain_b"]["name"]
     assert "price" not in sales[0]
 
-    seen = _get(client, auth_header(make_user("player", "FAN2", "pw")), auction_id)
-    assert seen["recent_sales"] == sales
-    assert all(b["amount"] is None for b in seen["bid_feed"])
+    fan = auth_header(make_user("player", "FAN2", "pw"))
+    assert client.get(f"/api/auction/{auction_id}", headers=fan).status_code == 403

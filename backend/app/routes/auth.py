@@ -3,7 +3,7 @@ from flask_jwt_extended import create_access_token, jwt_required, get_jwt_identi
 from flask_limiter.util import get_remote_address
 from werkzeug.security import check_password_hash, generate_password_hash
 from .. import mongo, limiter
-from ..utils.auth import get_current_user
+from ..utils.auth import can_run_auctions, get_current_user
 from ..utils.passwords import validate_password
 
 auth_bp = Blueprint("auth", __name__)
@@ -32,6 +32,7 @@ def _user_summary(user):
         # just become reachable too (see admin_required).
         "is_admin": user.get("is_admin", False),
         "must_change_password": user.get("must_change_password", False),
+        "can_run_auctions": can_run_auctions(user),
     }
     if user["role"] == "captain":
         summary.update({

@@ -38,7 +38,7 @@ describe("matchActions", () => {
 
   it("closed match: admin can only change the result or reopen it", () => {
     const a = matchActions({ ...base, date: "2026-12-01", result: "A won", match_slot_id: "s1" }, { staff: true, today });
-    expect(keys(a)).toEqual(["close"]);
+    expect(keys(a)).toEqual(["offline", "close"]);
     expect(byKey(a, "close")).toMatchObject({ label: "Change result or reopen", note: "A won" });
     expect(matchActions({ ...base, date: "2026-12-01", result: "A won" }, { today })).toEqual([]);
   });
@@ -60,9 +60,9 @@ describe("matchActions", () => {
     expect(byKey(matchActions(f, { staff: true, today }), "calloff")).toMatchObject({ label: "Call off & reschedule" });
   });
 
-  it("past match without a result: call off or close — nothing else", () => {
+  it("past match without a result: see the teams, call off or close — nothing else", () => {
     const f = { ...base, date: "2026-12-10", match_slot_id: "s1", auction_id: "a1", auction_status: "completed" };
-    expect(keys(matchActions(f, { staff: true, today }))).toEqual(["calloff", "close"]);
+    expect(keys(matchActions(f, { staff: true, today }))).toEqual(["teams", "calloff", "close"]);
   });
 
   it("no call-off while the auction is running, and never for players", () => {
@@ -77,8 +77,24 @@ describe("matchActions", () => {
     expect(matchActions(base, { captainTeamIds: ["t9"], today })).toEqual([]);
   });
 
-  it("anyone can watch a live auction", () => {
-    const f = { ...base, date: "2026-12-18", auction_id: "a1", auction_status: "active" };
-    expect(keys(matchActions(f, { today }))).toEqual(["watch"]);
+  it("auction done offline: mark it, then paste/correct teams or undo — never once a live auction exists", () => {
+    const f = { ...base, date: "2026-12-19", match_slot_id: "s1" };
+    expect(byKey(matchActions(f, { staff: true, today }), "offline")).toMatchObject({ label: "Auction done offline" });
+    expect(keys(matchActions({ ...f, auction_id: "a1", auction_status: "pending" }, { staff: true, today }))).not.toContain("offline");
+    expect(keys(matchActions(f, { today }))).not.toContain("offline");
+    const off = matchActions({ ...f, auction_offline: true }, { staff: true, today });
+    expect(byKey(off, "offline_teams")).toMatchObject({ label: "Paste the offline teams", to: "/manage/match/s1/offline" });
+    expect(byKey(off, "offline_undo")).toMatchObject({ danger: true });
+    expect(byKey(off, "players").disabled).toBe(true);
+    const saved = matchActions({ ...f, auction_offline: true, offline_teams_saved: true }, { today });
+    expect(byKey(saved, "teams").to).toBe("/matches/s1/teams");
+  });
+
+  it("live auction: only auction admins and the match's captains get Watch", () => {
+    const f = { ...base, date: "2026-12-19", match_slot_id: "s1", auction_id: "a1", auction_status: "active" };
+    expect(keys(matchActions(f, { today }))).not.toContain("watch");
+    expect(keys(matchActions(f, { staff: true, canWatch: false, today }))).not.toContain("watch");
+    expect(keys(matchActions(f, { captainTeamIds: ["t2"], today }))).toContain("watch");
+    expect(byKey(matchActions({ ...f, auction_status: "completed" }, { today }), "teams").to).toBe("/matches/s1/teams");
   });
 });

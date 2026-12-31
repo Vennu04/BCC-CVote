@@ -3,12 +3,13 @@ import io
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from bson import ObjectId
 from pymongo import UpdateOne
+from pymongo.errors import DuplicateKeyError
 from werkzeug.security import generate_password_hash
 from datetime import datetime
 import pytz
 
 from .. import mongo
-from ..utils.auth import admin_required, admin_only_required, get_current_user
+from ..utils.auth import admin_required, admin_only_required, can_run_auctions, get_current_user
 from ..utils.time_utils import (
     is_voting_window_open, format_ist, now_ist, IST, suggested_window_for_slot,
     effective_match_date_str, get_match_weekend_dates, match_datetime_for_slot, to_iso_utc,
@@ -19,6 +20,7 @@ from ..services.weather import get_forecast_for_slot
 from ..services.next_match import next_match_context, next_match_label
 from ..utils.passwords import validate_password, generate_temp_password
 from ..utils.audit import log_action
+from ..services.players import create_player, free_player_code, new_password
 
 admin_bp = Blueprint("admin", __name__)
 
@@ -118,7 +120,8 @@ def _reset_password(user_id, role):
         "target_role": role,
         "reset_at": utcnow(),
     })
-    return jsonify({"message": "Password reset", "temp_password": temp_password})
+    return jsonify({"message": "Password reset", "temp_password": temp_password, "password": temp_password,
+                    "team_code": target.get("team_code"), "name": target.get("name")})
 
 
 def _increment_attendance(user_id, role):
@@ -517,8 +520,11 @@ def list_captains():
 def add_captain():
     data = request.get_json(silent=True) or {}
     name = (data.get("name") or "").strip()
-    team_code = (data.get("team_code") or "").strip().upper()
-    password = data.get("password") or team_code.lower()
+    # No code typed → made from the name, same as for players.
+    team_code = (data.get("team_code") or "").strip().upper() or (free_player_code(name) if name else "")
+    # No typed password → a random one, shown to the admin once (never the
+    # guessable login code).
+    password = data.get("password") or new_password()
 
     if not name or not team_code:
         return jsonify({"error": "name and team_code are required"}), 400
@@ -545,6 +551,8 @@ def add_captain():
     return jsonify({
         "message": "Captain added",
         "captain": _user_to_dict(doc),
+        "team_code": team_code,
+        "password": password,
         "default_password": password,
     }), 201
 
@@ -1033,54 +1041,38 @@ def remove_league_match(match_id):
     return jsonify({"message": "Match removed"})
 
 
-def _free_player_code(name):
-    """A login code from the name ("Mahesh K" -> MAHES, MAHES2, ...) so an
-    admin adding someone at the ground doesn't have to invent one."""
-    base = "".join(ch for ch in name.upper() if ch.isascii() and ch.isalnum())[:5] or "PLYR"
-    code, n = base, 2
-    while mongo.db.users.find_one({"team_code": code}):
-        code, n = f"{base}{n}", n + 1
-    return code
-
-
 @admin_bp.route("/players", methods=["POST"])
 @admin_required
 def add_player():
+    """Body: {"name", "auction_category"?, "team_code"?}. The login code is
+    made from the name when not given, and the password is always random —
+    returned once in the response (password / default_password) for the
+    admin to copy, stored only as a hash, never logged."""
     data = request.get_json(silent=True) or {}
     name = " ".join((data.get("name") or "").split())
     team_code = (data.get("team_code") or "").strip().upper()
-    if name and not team_code and data.get("auto_code") is True:
-        team_code = _free_player_code(name)
-    password = data.get("password") or team_code.lower()
-
-    if not name or not team_code:
-        return jsonify({"error": "name and team_code are required"}), 400
+    if not name:
+        return jsonify({"error": "name is required"}), 400
 
     category = data.get("auction_category") or None
     if category and category not in AUCTION_CATEGORIES:
         return jsonify({"error": f"auction_category must be one of {sorted(AUCTION_CATEGORIES)}"}), 400
 
-    if mongo.db.users.find_one({"team_code": team_code}):
+    if team_code and mongo.db.users.find_one({"team_code": team_code}):
         return jsonify({"error": "Player code already exists"}), 409
 
-    doc = {
-        "name": name,
-        "team_code": team_code,
-        "password_hash": generate_password_hash(password),
-        "role": "player",
-        "is_player": True,
-        **({"auction_category": category} if category else {}),
-        "is_active": True,
-        "must_change_password": True,
-        "created_at": utcnow(),
-    }
-    result = mongo.db.users.insert_one(doc)
-    doc["_id"] = result.inserted_id
+    try:
+        doc, password = create_player(name, category=category, team_code=team_code or None,
+                                      created_by=get_jwt_identity())
+    except DuplicateKeyError:
+        return jsonify({"error": "Player code already exists"}), 409
     log_action(get_jwt_identity(), "create", "player", doc["_id"],
-               new_value={"name": name, "team_code": team_code})
+               new_value={"name": name, "team_code": doc["team_code"]})
     return jsonify({
         "message": "Player added",
         "player": _user_to_dict(doc),
+        "team_code": doc["team_code"],
+        "password": password,
         "default_password": password,
     }), 201
 
@@ -1716,7 +1708,7 @@ def export_available_players():
 def _admins():
     return list(mongo.db.users.find(
         {"is_active": {"$ne": False}, "$or": [{"role": "admin"}, {"is_admin": True}]},
-        {"name": 1, "team_code": 1, "role": 1, "is_admin": 1},
+        {"name": 1, "team_code": 1, "role": 1, "is_admin": 1, "can_run_auctions": 1},
     ).sort("name", 1))
 
 
@@ -1726,7 +1718,34 @@ def list_admins():
     return jsonify([{
         "id": str(a["_id"]), "name": a["name"], "team_code": a.get("team_code"),
         "permanent": a.get("role") == "admin",
+        "can_run_auctions": can_run_auctions(a),
     } for a in _admins()])
+
+
+@admin_bp.route("/admins/<user_id>/auctions", methods=["PUT"])
+@admin_only_required
+def set_auction_permission(user_id):
+    """Body: {"can_run_auctions": true|false}. Only admins with it can create,
+    run or watch a live auction. The main organiser login always keeps it."""
+    data = request.get_json(silent=True) or {}
+    allow = data.get("can_run_auctions")
+    if not isinstance(allow, bool):
+        return jsonify({"error": "can_run_auctions must be true or false"}), 400
+    if not ObjectId.is_valid(user_id):
+        return jsonify({"error": "Person not found"}), 404
+    person = mongo.db.users.find_one({"_id": ObjectId(user_id), "is_active": {"$ne": False}})
+    if not person or not (person.get("role") == "admin" or person.get("is_admin")):
+        return jsonify({"error": "Admin not found"}), 404
+    if person.get("role") == "admin":
+        return jsonify({"error": "The main organiser login can always run auctions"}), 400
+    was = can_run_auctions(person)
+    if allow:
+        mongo.db.users.update_one({"_id": person["_id"]}, {"$unset": {"can_run_auctions": ""}})
+    else:
+        mongo.db.users.update_one({"_id": person["_id"]}, {"$set": {"can_run_auctions": False}})
+    log_action(get_jwt_identity(), "auction_rights", "user", user_id,
+               old_value={"can_run_auctions": was}, new_value={"can_run_auctions": allow})
+    return jsonify({"message": f"{person['name']} {'can now run auctions' if allow else 'can no longer run auctions'}"})
 
 
 @admin_bp.route("/admins/<user_id>", methods=["PUT"])

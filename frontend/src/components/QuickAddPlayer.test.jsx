@@ -10,13 +10,14 @@ vi.mock("react-hot-toast", () => ({ default: { error: vi.fn(), success: vi.fn() 
 
 describe("QuickAddPlayer", () => {
   it("one tap on a group adds the player with that group and hands them back", async () => {
-    api.post.mockResolvedValueOnce({ data: { player: { id: "u9", name: "Kiran", team_code: "KIRAN" }, default_password: "kiran@123" } });
+    api.post.mockResolvedValueOnce({ data: { player: { id: "u9", name: "Kiran", team_code: "KIRAN" }, password: "kiran@123", default_password: "kiran@123" } });
     const onAdded = vi.fn();
     render(<QuickAddPlayer initialName="Kiran" onAdded={onAdded} />);
     fireEvent.click(screen.getByRole("button", { name: "Classic" }));
     await waitFor(() => expect(onAdded).toHaveBeenCalledWith({ id: "u9", name: "Kiran", team_code: "KIRAN" }));
     expect(api.post).toHaveBeenCalledWith("/admin/players", { name: "Kiran", auto_code: true, auction_category: "classic" });
     expect(screen.getByRole("status").textContent).toMatch(/Kiran added to Classic and ticked.*KIRAN.*kiran@123/);
+    expect(screen.getByRole("button", { name: /Copy both/ })).toBeTruthy();
     const toast = (await import("react-hot-toast")).default;
     expect(toast.success).toHaveBeenCalledWith(expect.stringMatching(/login KIRAN · password kiran@123/), expect.anything());
   });

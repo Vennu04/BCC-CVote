@@ -4,6 +4,7 @@ import { UserPlus } from "lucide-react";
 import api from "../utils/api";
 import { CATEGORY_ORDER } from "../utils/categories";
 import { groupName } from "../utils/week";
+import CredentialsCard from "./CredentialsCard";
 
 // Add a brand-new player on the spot, without leaving the screen: the name
 // is filled in from what the admin typed or pasted, and one tap on their
@@ -21,10 +22,10 @@ export default function QuickAddPlayer({ initialName = "", onAdded, onCancel, au
     try {
       const res = await api.post("/admin/players", { name: clean, auto_code: true, auction_category: category });
       const p = res.data.player;
-      setDone({ name: p.name, group: category, code: p.team_code, password: res.data.default_password });
+      setDone({ name: p.name, group: category, code: p.team_code, password: (res.data.password || res.data.default_password) });
       // Also as a toast: in a search list this box disappears as soon as the
       // new player matches the search, and the login details shouldn't.
-      toast.success(`${p.name} added and ticked · login ${p.team_code} · password ${res.data.default_password}`, { duration: 9000 });
+      toast.success(`${p.name} added and ticked · login ${p.team_code} · password ${res.data.password || res.data.default_password}`, { duration: 9000 });
       await onAdded?.(p);
     } catch (err) {
       toast.error(err.response?.data?.error || "Couldn't add the player");
@@ -35,10 +36,9 @@ export default function QuickAddPlayer({ initialName = "", onAdded, onCancel, au
 
   if (done) {
     return (
-      <div className="rounded-2xl bg-pitch-50 p-3 text-sm" role="status">
-        <p className="font-extrabold text-pitch-800">✓ {done.name} added to {groupName(done.group)} and ticked.</p>
-        <p className="text-pitch-800 mt-0.5">Login <b>{done.code}</b> · password <b>{done.password}</b> (they choose a new one at first login). Remember to Save.</p>
-      </div>
+      <CredentialsCard name={done.name} team_code={done.code} password={done.password}
+        title={`✓ ${done.name} added to ${groupName(done.group)} and ticked`}
+        note="Shown only now — send it to them; they choose a new password at first login. Remember to Save." />
     );
   }
 

@@ -19,7 +19,7 @@ export default function Navbar() {
   const { user } = useAuth();
   const location = useLocation();
   const liveAuctionId = useMyAuction();
-  const tabs = tabsFor(user);
+  const tabs = tabsFor(user, { liveAuction: !!liveAuctionId });
   const activeTab = tabKeyFor(location.pathname);
 
   // Room for the fixed tab bar / sidebar, set once for whichever page is showing.

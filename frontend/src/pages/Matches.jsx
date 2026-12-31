@@ -1,3 +1,4 @@
+import toast from "react-hot-toast";
 import { useCallback, useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
 import api from "../utils/api";
@@ -20,7 +21,9 @@ export function tournamentMeta(data) {
 
 // Matches tab — the old Tournament and Results pages as three sub-tabs.
 export default function Matches() {
-  const { pathname } = useLocation();
+  const { pathname, state } = useLocation();
+  // Redirected here from a live auction this person may not open.
+  useEffect(() => { if (state?.notice) toast(state.notice, { id: "auction-private" }); }, [state?.notice]);
   const active = pathname.endsWith("/groups") ? "groups" : pathname.endsWith("/whos-in") ? "whos-in" : "fixtures";
   // Name, team and group counts come from the tournament itself, so the
   // header stays right when teams are added (it used to say "27 teams"

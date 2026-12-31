@@ -9,12 +9,22 @@ function addDays(iso, days) {
   return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
 }
 
-export function matchActions(f, { staff = false, captainTeamIds = [], today }) {
+export function matchActions(f, { staff = false, canWatch, captainTeamIds = [], today }) {
   const out = [];
   const played = !!f.result || (f.date && f.date < today);
   const live = f.auction_id && ["pending", "active"].includes(f.auction_status);
+  const offline = !!f.auction_offline;
+  const myMatch = captainTeamIds.includes(f.team1_id) || captainTeamIds.includes(f.team2_id);
+  // A live auction is only for the two captains and admins who run auctions
+  // (the server refuses everyone else); the final teams are for everyone.
+  const mayWatch = canWatch ?? staff;
 
-  if (live) out.push({ key: "watch", label: f.auction_status === "active" ? "Watch the live auction" : "Open the auction", to: `/auction/${f.auction_id}` });
+  if (live && (mayWatch || myMatch)) {
+    out.push({ key: "watch", label: f.auction_status === "active" ? "Watch the live auction" : "Open the auction", to: `/auction/${f.auction_id}` });
+  }
+  if (f.match_slot_id && (f.auction_status === "completed" || (offline && f.offline_teams_saved))) {
+    out.push({ key: "teams", label: "See the teams", to: `/matches/${f.match_slot_id}/teams` });
+  }
 
   if (staff && !played) {
     out.push({
@@ -29,10 +39,25 @@ export function matchActions(f, { staff = false, captainTeamIds = [], today }) {
     if (!f.match_slot_id || !f.date) Object.assign(players, { disabled: true, note: "Schedule the match first, then add its players." });
     else if (!inHorizon) Object.assign(players, { disabled: true, note: `Opens ${HORIZON_DAYS} days before the match.` });
     else if (f.auction_id) Object.assign(players, { disabled: true, note: "The auction has been created — the list is locked." });
+    else if (offline) Object.assign(players, { disabled: true, note: "The auction was done offline — the pasted teams say who played." });
     else players.to = `/manage/step/votes?slot=${f.match_slot_id}`;
     out.push(players);
 
     if (f.match_slot_id && inHorizon) out.push({ key: "thisweek", label: "Open in This week", to: `/manage?slot=${f.match_slot_id}` });
+  }
+
+  // Auction done offline: record it, paste the two teams (marks attendance),
+  // correct them, or undo it. Not once a live auction exists.
+  if (staff && f.match_slot_id && f.date) {
+    if (offline) {
+      out.push({ key: "offline_teams", label: f.offline_teams_saved ? "Correct the offline teams" : "Paste the offline teams",
+        to: `/manage/match/${f.match_slot_id}/offline`, note: "Saving marks everyone listed as attended." });
+      out.push({ key: "offline_undo", label: "Undo “Auction done offline”", danger: true,
+        note: "Removes its teams and their attendance. New player accounts stay." });
+    } else if (!f.auction_id) {
+      out.push({ key: "offline", label: "Auction done offline", to: `/manage/match/${f.match_slot_id}/offline`,
+        note: "Done without the app? Paste the two teams to mark attendance." });
+    }
   }
 
   // Match day and not enough players (or rain): call it off and play it
@@ -53,7 +78,6 @@ export function matchActions(f, { staff = false, captainTeamIds = [], today }) {
       note: "Played? Record who won and move it to Results." });
   }
 
-  const myMatch = captainTeamIds.includes(f.team1_id) || captainTeamIds.includes(f.team2_id);
   if (!staff && myMatch && !played && !f.auction_id) {
     out.push({ key: "suggest", label: "Suggest match dates", to: `/schedule?fixture=${f.id}` });
   }

@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from .. import mongo, limiter
 from ..services.auction_plan import effective_category, plan_for
 from ..services.settings import get_auction_rules
-from ..utils.auth import admin_required, get_current_user, captain_required, is_staff
+from ..utils.auth import auction_admin_required, can_run_auctions, get_current_user, captain_required
 from ..utils.audit import log_action
 from ..services.notifications import notify_event
 from ..utils.time_utils import format_ist, to_iso_utc, utcnow
@@ -712,7 +712,7 @@ def captains_for(slot, window):
 # logic) so the suggestion here is guaranteed consistent with what an actual
 # create_auction call would see for the same inputs.
 @auction_bp.route("/admin/auction/preview", methods=["GET"])
-@admin_required
+@auction_admin_required
 def preview_auction_pool():
     slot_id = request.args.get("slot_id")
     captain_a_id = request.args.get("captain_a_id")
@@ -723,6 +723,8 @@ def preview_auction_pool():
     window = _get_active_window(slot_id)
     if not window:
         return jsonify({"error": "No active voting window for this slot"}), 400
+    if window.get("auction_mode") == "offline":
+        return jsonify({"error": "This match's auction was done offline — undo that first to run a live auction"}), 409
 
     # Before admin has picked Captain A/B, leave out the match's own captains
     # (by team name) so the category counts already match the real pool.
@@ -779,7 +781,7 @@ def preview_auction_pool():
 
 
 @auction_bp.route("/admin/auction", methods=["POST"])
-@admin_required
+@auction_admin_required
 def create_auction():
     data = request.get_json(silent=True) or {}
     slot_id = data.get("slot_id")
@@ -807,6 +809,8 @@ def create_auction():
         return jsonify({"error": "No active voting window for this slot"}), 400
     if window.get("is_cancelled"):
         return jsonify({"error": "This match's voting window was cancelled — pick a different slot"}), 400
+    if window.get("auction_mode") == "offline":
+        return jsonify({"error": "This match's auction was done offline — undo that first to run a live auction"}), 409
 
     # One auction per window, no matter its status — a completed auction's
     # results shouldn't be silently supersedable by clicking Create Auction
@@ -932,7 +936,7 @@ def create_auction():
 # navbar badge for a rehearsal as for a real auction, deliberately, so they
 # practice the exact discovery flow they'll use live.
 @auction_bp.route("/admin/auction/practice", methods=["POST"])
-@admin_required
+@auction_admin_required
 def create_practice_auction():
     data = request.get_json(silent=True) or {}
     captain_a_id = data.get("captain_a_id")
@@ -1006,7 +1010,7 @@ def create_practice_auction():
 
 
 @auction_bp.route("/admin/auction/<auction_id>/start", methods=["POST"])
-@admin_required
+@auction_admin_required
 def start_auction(auction_id):
     auction = _auction_or_404(auction_id)
     if not auction:
@@ -1051,7 +1055,7 @@ def start_auction(auction_id):
 
 
 @auction_bp.route("/admin/auction/<auction_id>/release", methods=["POST"])
-@admin_required
+@auction_admin_required
 def release_player(auction_id):
     """Admin picks a CATEGORY only — never a specific player. Which player
     within it comes up next is decided automatically by _next_release_candidate,
@@ -1095,6 +1099,9 @@ def get_release_log(auction_id):
     auction = _auction_or_404(auction_id)
     if not auction:
         return jsonify({"error": "Auction not found"}), 404
+    refused = _refuse_viewer(auction, get_current_user() or {"_id": None})
+    if refused:
+        return refused
 
     entries = list(mongo.db.auction_release_log.find({"auction_id": auction_id}).sort("released_at", 1))
     return jsonify({
@@ -1108,7 +1115,7 @@ def get_release_log(auction_id):
 
 
 @auction_bp.route("/admin/auction/<auction_id>/close", methods=["POST"])
-@admin_required
+@auction_admin_required
 def close_auction(auction_id):
     auction = _auction_or_404(auction_id)
     if not auction:
@@ -1134,7 +1141,7 @@ def close_auction(auction_id):
 
 
 @auction_bp.route("/admin/auction/<auction_id>/pause", methods=["POST"])
-@admin_required
+@auction_admin_required
 def pause_auction(auction_id):
     """Halts auto-release only -- bidding on whoever's already current_player
     is untouched, since pausing mid-bid would be far more disruptive than
@@ -1147,7 +1154,7 @@ def pause_auction(auction_id):
 
 
 @auction_bp.route("/admin/auction/<auction_id>/resume", methods=["POST"])
-@admin_required
+@auction_admin_required
 def resume_auction(auction_id):
     auction = _auction_or_404(auction_id)
     if not auction:
@@ -1212,13 +1219,26 @@ def tick_auction(auction_id):
 
 
 def audience_for(auction, user):
-    """participant (one of the two captains), staff (admins/organizers) or
-    spectator (any other signed-in member). Spectators watch live but never
-    see points or prices -- see spectator_view."""
+    """participant (one of the two captains), staff (admins who may run
+    auctions), spectator (anyone else, but only once the auction is over:
+    the final teams, without points or prices -- see spectator_view) or
+    None: a live (pending/active) auction is private to its two captains
+    and the auction admins, so everyone else is refused."""
     uid = str(user["_id"])
     if uid in (auction["captain_a_id"], auction["captain_b_id"]):
         return "participant"
-    return "staff" if is_staff(user) else "spectator"
+    if can_run_auctions(user):
+        return "staff"
+    if auction.get("status") == "completed" and not auction.get("is_test"):
+        return "spectator"
+    return None
+
+
+def _refuse_viewer(auction, user):
+    """The 403 for someone audience_for() turns away, or None."""
+    if audience_for(auction, user) is None:
+        return jsonify({"error": "Only the two captains and the auction admins can see a live auction"}), 403
+    return None
 
 
 def mark_viewer(auction, user):
@@ -1248,11 +1268,35 @@ def get_auction(auction_id):
     user = get_current_user()
     if not user:
         return jsonify({"error": "Access denied"}), 403
+    refused = _refuse_viewer(auction, user)
+    if refused:
+        return refused
     mark_viewer(auction, user)
     payload = build_auction_payload(auction_id)
     if audience_for(auction, user) == "spectator":
         payload = spectator_view(payload)
     return jsonify(payload)
+
+
+def _jerseys_for(auction, users_map):
+    """{captain_id: jersey colour} from each captain's tournament team (the
+    team they captain, else the team with their team name), for the copied
+    final teams. Teams of this match first, then the ongoing tournament's."""
+    teams = []
+    slot = mongo.db.match_slots.find_one({"_id": ObjectId(auction["slot_id"])}) if ObjectId.is_valid(auction.get("slot_id") or "") else None
+    ids = [ObjectId(t) for t in ((slot or {}).get("team_a_id"), (slot or {}).get("team_b_id")) if t and ObjectId.is_valid(t)]
+    if ids:
+        teams = list(mongo.db.tournament_teams.find({"_id": {"$in": ids}}, {"name": 1, "captain_id": 1, "jersey": 1}))
+    tour = mongo.db.tournaments.find_one({"status": "active"}, {"_id": 1})
+    if tour:
+        teams += list(mongo.db.tournament_teams.find({"tournament_id": tour["_id"]}, {"name": 1, "captain_id": 1, "jersey": 1}))
+    out = {}
+    for cid in (auction["captain_a_id"], auction["captain_b_id"]):
+        team_name = (users_map.get(cid, {}).get("team_name") or "").casefold()
+        hit = next((t for t in teams if t.get("captain_id") == cid), None) \
+            or next((t for t in teams if team_name and t["name"].casefold() == team_name), None)
+        out[cid] = (hit or {}).get("jersey") or ""
+    return out
 
 
 def build_auction_payload(auction_id):
@@ -1282,6 +1326,7 @@ def build_auction_payload(auction_id):
     # points are removed from the response entirely, not just hidden in the
     # UI, so they can't be recovered via devtools either.
     reveal_prices = auction["status"] != "completed"
+    jerseys = _jerseys_for(auction, users_map)
 
     def captain_summary(captain_id):
         # Sorted by sold_at (when each pick was actually resolved, whether by
@@ -1304,6 +1349,7 @@ def build_auction_payload(auction_id):
             "captain_id": captain_id,
             "name": captain_name(captain_id),
             "team_name": users_map.get(captain_id, {}).get("team_name", ""),
+            "jersey": jerseys.get(captain_id, ""),
             "points_remaining": points_remaining if reveal_prices else None,
             "is_drained": (points_remaining <= 0) if reveal_prices else None,
             "roster_count": len(roster),
@@ -1747,7 +1793,7 @@ def _require_auction_captain(auction, data):
 
 
 @auction_bp.route("/admin/auction/<auction_id>/proxy-bid", methods=["POST"])
-@admin_required
+@auction_admin_required
 @limiter.limit("60 per minute")
 def admin_proxy_bid(auction_id):
     auction = _auction_or_404(auction_id)
@@ -1777,7 +1823,7 @@ def admin_proxy_bid(auction_id):
 
 
 @auction_bp.route("/admin/auction/<auction_id>/proxy-drop", methods=["POST"])
-@admin_required
+@auction_admin_required
 @limiter.limit("60 per minute")
 def admin_proxy_drop(auction_id):
     auction = _auction_or_404(auction_id)
@@ -1822,7 +1868,7 @@ def send_chat_message(auction_id):
     # Identical access rule to get_auction below -- whoever can already see
     # this auction's live state can also post in its chat, nothing wider.
     is_participant = uid in (auction["captain_a_id"], auction["captain_b_id"])
-    if not is_participant and not is_staff(user):
+    if not is_participant and not can_run_auctions(user):
         return jsonify({"error": "Access denied"}), 403
 
     data = request.get_json(silent=True) or {}
@@ -2163,9 +2209,17 @@ def notify_outbid_async(auction, bidder_id, amount):
 @auction_bp.route("/auction/live", methods=["GET"])
 @jwt_required()
 def list_live_auctions():
-    """Auctions anyone signed in can watch right now (pending or active)."""
+    """Live (pending or active) auctions this person may open: every one for
+    an auction admin, otherwise only one they are a captain in."""
+    user = get_current_user()
+    if not user:
+        return jsonify({"error": "Access denied"}), 403
+    query = {"status": {"$in": ["pending", "active"]}}
+    if not can_run_auctions(user):
+        uid = str(user["_id"])
+        query["$or"] = [{"captain_a_id": uid}, {"captain_b_id": uid}]
     out = []
-    for a in mongo.db.auctions.find({"status": {"$in": ["pending", "active"]}}).sort("created_at", -1).limit(10):
+    for a in mongo.db.auctions.find(query).sort("created_at", -1).limit(10):
         names = {str(u["_id"]): u.get("name", "?") for u in mongo.db.users.find(
             {"_id": {"$in": [ObjectId(a["captain_a_id"]), ObjectId(a["captain_b_id"])]}}, {"name": 1})}
         out.append({
@@ -2185,6 +2239,9 @@ def react(auction_id):
         return jsonify({"error": "Auction not found"}), 404
     if auction["status"] not in ("pending", "active"):
         return jsonify({"error": "Reactions are only for a live auction"}), 400
+    refused = _refuse_viewer(auction, get_current_user() or {"_id": None})
+    if refused:
+        return refused
     emoji = (request.get_json(silent=True) or {}).get("emoji")
     if emoji not in REACTION_EMOJIS:
         return jsonify({"error": "Unknown reaction"}), 400
@@ -2199,7 +2256,7 @@ def react(auction_id):
 
 
 @auction_bp.route("/admin/auction/<auction_id>/void-last-bid", methods=["POST"])
-@admin_required
+@auction_admin_required
 def void_last_bid(auction_id):
     """Takes back the latest bid on the player up now -- for a fat-finger or
     misheard bid. The previous bid (or the base price) becomes the top bid
@@ -2284,6 +2341,8 @@ def stream_auction(auction_id):
     if not user:
         return jsonify({"error": "Access denied"}), 403
     audience = audience_for(auction, user)
+    if audience is None:
+        return jsonify({"error": "Only the two captains and the auction admins can see a live auction"}), 403
     mark_viewer(auction, user)
     try:
         watcher = auction_live.subscribe(current_app._get_current_object(), auction_id)

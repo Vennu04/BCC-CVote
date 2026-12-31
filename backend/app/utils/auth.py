@@ -50,6 +50,18 @@ def is_staff(user):
     return user.get("role") in PERMISSIONS["manage"] or user.get("is_admin") is True
 
 
+def can_run_auctions(user):
+    """Staff who may conduct (and watch) live auctions. Every admin has it
+    unless an admin switched it off on All tools › Admins
+    (can_run_auctions: False); the main organiser login (role "admin")
+    always has it, so the app can never lock everyone out of auctions."""
+    if not is_staff(user):
+        return False
+    if user.get("role") == "admin":
+        return True
+    return user.get("can_run_auctions") is not False
+
+
 def requires(perm):
     """Permission-based staff decorator. role=="admin" (or the legacy
     is_admin=True cross-flag — unchanged meaning, still full admin) always
@@ -80,6 +92,21 @@ def requires(perm):
 # the handful re-decorated with admin_only_required below.
 admin_required = requires("manage")
 admin_only_required = requires("destructive")
+
+
+def auction_admin_required(fn):
+    """Staff with the auction permission (see can_run_auctions). Used on
+    every admin endpoint that creates, runs or watches a live auction."""
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        verify_jwt_in_request()
+        user = mongo.db.users.find_one({"_id": ObjectId(get_jwt_identity()), "is_active": True})
+        if not user or not _token_version_matches(user) or not is_staff(user):
+            return jsonify({"error": "Admin access required"}), 403
+        if not can_run_auctions(user):
+            return jsonify({"error": "You don't have permission to run auctions"}), 403
+        return fn(*args, **kwargs)
+    return wrapper
 
 
 def get_current_user():

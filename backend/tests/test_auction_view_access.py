@@ -33,16 +33,11 @@ def test_organizer_can_view(client, admin_headers, auth_header, make_user, make_
     assert client.get(f"/api/auction/{auction_id}", headers=org).status_code == 200
 
 
-def test_unrelated_members_watch_as_spectators_but_cannot_chat(client, admin_headers, auth_header, make_user, make_auction_setup):
-    """Since the live-auction screens (2026-12), any signed-in member may
-    watch -- read-only, with no points/prices and no captains' chat."""
+def test_unrelated_members_cannot_see_a_live_auction(client, admin_headers, auth_header, make_user, make_auction_setup):
+    """A live auction is private to its two captains and the auction admins
+    (2026-12-31): other captains and players get 403, and can't chat."""
     auction_id = _auction(client, admin_headers, make_auction_setup)
     for user in (make_user("captain", "OTHER", "pw"), make_user("player", "PLX", "pw")):
         h = auth_header(user)
-        res = client.get(f"/api/auction/{auction_id}", headers=h)
-        assert res.status_code == 200
-        body = res.get_json()
-        assert body["spectator"] is True
-        assert body["captain_a"]["points_remaining"] is None
-        assert body["chat_feed"] == []
+        assert client.get(f"/api/auction/{auction_id}", headers=h).status_code == 403
         assert client.post(f"/api/auction/{auction_id}/chat", json={"message": "x"}, headers=h).status_code == 403
