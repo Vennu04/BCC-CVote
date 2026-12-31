@@ -42,7 +42,8 @@ export function computeSteps(match, { shared = false } = {}) {
   const steps = {
     setup: { done: true, detail: `${match.label} · ${match.kickoff || ""}`.trim() },
     // Captains, players, groups and closing are one screen (LineupStep).
-    votes: {
+    // Auction done offline: no player list or groups needed — the pasted teams say who played.
+    votes: offline ? { done: true, detail: "Not needed — auction done offline" } : {
       done: closed && (!!auction || (odd.length === 0 && !c.uncategorised)),
       detail: odd.length ? `${c.available ?? 0} playing · ${odd.map(groupName).join(", ")} ${odd.length > 1 ? "are" : "is"} odd`
         : closed ? `${c.available ?? 0} playing · list closed` : `${c.available ?? 0} playing · ${c.yet_to_vote ?? 0} haven't said · not closed yet`,
@@ -54,7 +55,7 @@ export function computeSteps(match, { shared = false } = {}) {
     },
     start: offline ? {
       done: offlineSaved,
-      detail: offlineSaved ? "Auction done offline · teams saved" : "Auction done offline · paste the two teams",
+      detail: offlineSaved ? `Teams saved · ${match.attendance_credited ?? 0} players attended` : "Paste the two teams",
       to: `/manage/match/${match.slot_id}/offline`,
     } : {
       done: auction === "completed",

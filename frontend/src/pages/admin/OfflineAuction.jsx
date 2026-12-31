@@ -8,6 +8,8 @@ import ManageHeader from "../../components/ManageHeader";
 import { LoadingState } from "../../components/LoadingState";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import CredentialsCard from "../../components/CredentialsCard";
+import CloseMatchDialog from "../../components/CloseMatchDialog";
+import { todayIst } from "../../utils/formatDate";
 import { useConfirm } from "../../hooks/useConfirm";
 import { formatDateDisplay } from "../../utils/formatDate";
 import { allLoginsText, copyText } from "../../utils/credentials";
@@ -35,6 +37,7 @@ export default function OfflineAuction() {
   const [draft, setDraft] = useState(null);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null); // after a save: { attended, new_players, message }
+  const [closing, setClosing] = useState(false); // the Close match dialog
   const { confirmProps, requestConfirm } = useConfirm();
 
   const load = useCallback(() => api.get(`/admin/match/${slotId}/offline`).then((r) => {
@@ -116,6 +119,10 @@ export default function OfflineAuction() {
 
       {result && <SaveSummary result={result} slotId={slotId} />}
 
+      {saved && !draft && <CloseMatchCard fixture={state.fixture} onClose={() => setClosing(true)} />}
+      {closing && state.fixture && <CloseMatchDialog fixture={state.fixture} onClose={() => setClosing(false)}
+        onDone={() => { setClosing(false); load(); }} />}
+
       {saved && !draft && !result && <SavedTeams teams={state.teams} />}
 
       {!draft && (
@@ -143,7 +150,7 @@ export default function OfflineAuction() {
               onRemove={(pi) => setDraft((d) => removePlayer(d, ti, pi))} />
           ))}
           {problems.length > 0 && <Problems title="Before you can save" items={problems} />}
-          <div className="sticky bottom-20 lg:bottom-4 z-10 bg-brand-ground/95 py-2 space-y-2">
+          <div className="sticky bottom-20 lg:bottom-4 z-10 bg-brand-ground py-2 space-y-2 shadow-[0_-8px_12px_-8px_rgba(15,37,71,0.15)]">
             <button type="button" className="btn-primary w-full min-h-[56px] text-base" disabled={busy || problems.length > 0} onClick={save}>
               {busy ? "Saving…" : `Save teams · mark ${draftCounts(draft).total} attended`}
             </button>
@@ -311,3 +318,26 @@ function SaveSummary({ result, slotId }) {
     </Card>
   );
 }
+
+// Teams saved (attendance done) → the last job: close the match with its
+// result, right here instead of going back to Matches. From match day on.
+function CloseMatchCard({ fixture, onClose }) {
+  if (!fixture) return null;
+  if (fixture.result) {
+    return (
+      <Card className="flex items-center gap-3 text-sm">
+        <span className="flex-1"><b className="text-pitch-800">✓ Match closed</b><span className="block text-brand-muted">{fixture.result}</span></span>
+        <button type="button" onClick={onClose} className="btn-secondary min-h-[44px] px-3 text-sm shrink-0">Change result</button>
+      </Card>
+    );
+  }
+  const played = fixture.date && fixture.date <= todayIst();
+  return (
+    <Card>
+      <p className="font-black text-brand-ink">Match played?</p>
+      <p className="text-sm text-brand-muted mt-0.5">{played ? "Close it with the result — it moves to Results. The teams and attendance stay." : `You can close it with the result from match day (${formatDateDisplay(fixture.date)}).`}</p>
+      <button type="button" className="btn-primary w-full min-h-[52px] mt-3" disabled={!played} onClick={onClose}>Close the match — add the result</button>
+    </Card>
+  );
+}
+

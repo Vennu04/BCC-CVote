@@ -97,4 +97,13 @@ describe("matchActions", () => {
     expect(keys(matchActions(f, { captainTeamIds: ["t2"], today }))).toContain("watch");
     expect(byKey(matchActions({ ...f, auction_status: "completed" }, { today }), "teams").to).toBe("/matches/s1/teams");
   });
+
+  it("a closed match can still be marked offline, and its teams pasted or corrected", () => {
+    const closed = { ...base, date: "2026-12-01", result: "A won", match_slot_id: "s1" };
+    expect(keys(matchActions(closed, { staff: true, today }))).toEqual(["offline", "close"]);
+    const saved = matchActions({ ...closed, auction_offline: true, offline_teams_saved: true }, { staff: true, today });
+    expect(keys(saved)).toEqual(["teams", "offline_teams", "offline_undo", "close"]);
+    expect(byKey(saved, "offline_teams").label).toBe("Correct the offline teams");
+  });
 });
+

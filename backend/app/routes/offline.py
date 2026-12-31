@@ -76,6 +76,19 @@ def _fixture_teams(slot_id):
     return [by_id[i] for i in (fixture["team1_id"], fixture["team2_id"]) if i in by_id]
 
 
+def _fixture_info(slot_id):
+    """The tournament fixture behind this match, in the shape the Close match
+    dialog reads — so the import screen can close the match right after the
+    teams are saved. None for a match outside a tournament."""
+    fixture = mongo.db.tournament_fixtures.find_one({"match_slot_id": slot_id})
+    if not fixture:
+        return None
+    names = {t["_id"]: t["name"] for t in mongo.db.tournament_teams.find({"_id": {"$in": [fixture["team1_id"], fixture["team2_id"]]}})}
+    return {"id": str(fixture["_id"]), "team1_name": names.get(fixture["team1_id"], "Team 1"), "team2_name": names.get(fixture["team2_id"], "Team 2"),
+            "date": fixture.get("date"), "time": fixture.get("time"), "result": fixture.get("result"),
+            "result_outcome": fixture.get("result_outcome"), "result_note": fixture.get("result_note")}
+
+
 def _people():
     return [{"id": str(u["_id"]), "name": u["name"], "team_code": u.get("team_code"),
              "category": u.get("auction_category"), "role": u.get("role")}
@@ -133,6 +146,7 @@ def _state(slot, window):
         "offline": offline,
         "auction": {"id": str(auction["_id"]), "status": auction["status"]} if auction else None,
         "fixture_teams": [{"id": str(t["_id"]), "name": t["name"], "jersey": t.get("jersey") or ""} for t in _fixture_teams(str(slot["_id"]))],
+        "fixture": _fixture_info(str(slot["_id"])),
         "teams": teams,
         "text": teams_as_text(teams) if teams else "",
         "saved_at": doc["updated_at"].isoformat() if doc else None,
