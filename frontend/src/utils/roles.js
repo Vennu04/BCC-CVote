@@ -31,3 +31,13 @@ export function isViewer(user) {
 export function canDoDestructive(user) {
   return user?.role === "admin" || !!user?.is_admin;
 }
+
+// Who may create, run and watch a live auction: admins, unless their
+// "Can run auctions" switch was turned off on All tools › Admins. The main
+// organiser login always can. Mirrors backend can_run_auctions(); sessions
+// from before the switch existed have no flag, so they count as allowed.
+export function canRunAuctions(user) {
+  if (!isStaff(user)) return false;
+  if (user?.role === "admin") return true;
+  return user?.can_run_auctions !== false;
+}

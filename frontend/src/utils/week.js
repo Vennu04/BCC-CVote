@@ -31,7 +31,13 @@ export function computeSteps(match, { shared = false } = {}) {
   const auction = match.auction?.status || null;
   const closed = votingClosed(match);
   const odd = match.odd_groups || [];
-  const credited = auction === "completed" || match.attendance_saved || (c.available > 0 && match.attendance_credited >= c.available);
+  const credited = auction === "completed" || match.attendance_saved || !!match.offline?.teams_saved || (c.available > 0 && match.attendance_credited >= c.available);
+
+  // Auction done offline: pasting the two teams is the auction step and also
+  // marks attendance; sharing works from the pasted teams.
+  const offline = !!match.offline && !match.auction;
+  const offlineSaved = offline && !!match.offline.teams_saved;
+  const teamsFinal = auction === "completed" || offlineSaved;
 
   const steps = {
     setup: { done: true, detail: `${match.label} · ${match.kickoff || ""}`.trim() },
@@ -44,21 +50,25 @@ export function computeSteps(match, { shared = false } = {}) {
     attend: {
       done: credited,
       detail: credited ? `${match.attendance_credited} players credited` : `Tick who turned up · ${c.available ?? 0} playing`,
-      lock: closed ? null : "Close the list first",
+      lock: closed || offline ? null : "Close the list first",
     },
-    start: {
+    start: offline ? {
+      done: offlineSaved,
+      detail: offlineSaved ? "Auction done offline · teams saved" : "Auction done offline · paste the two teams",
+      to: `/manage/match/${match.slot_id}/offline`,
+    } : {
       done: auction === "completed",
       detail: { null: "Share the player list, start", pending: "Waiting for the captains · player list ready", active: "The auction is live", completed: "Auction finished" }[auction],
       lock: !closed ? "Close the list first" : odd.length ? "Make the groups even first" : null,
     },
     share: {
-      done: auction === "completed" && shared,
+      done: teamsFinal && shared,
       detail: shared ? "Teams copied for WhatsApp" : "Copy both teams to the group",
-      lock: auction === "completed" ? null : "Finish the auction first",
+      lock: teamsFinal ? null : offline ? "Paste the offline teams first" : "Finish the auction first",
     },
   };
 
-  const list = STEP_KEYS.map((key, i) => ({ key, n: i + 1, title: STEP_TITLES[key], ...steps[key] }));
+  const list = STEP_KEYS.map((key, i) => ({ key, n: i + 1, title: stepTitle(key, match), ...steps[key] }));
   const next = list.find((s) => !s.done && !s.lock);
   return list.map((s) => ({ ...s, state: s.done ? "done" : s === next ? "now" : s.lock ? "locked" : "open" }));
 }
@@ -67,6 +77,8 @@ export function computeSteps(match, { shared = false } = {}) {
 // auction is finished it drops off (its teams can still be copied from the
 // auction screen).
 export const activeMatches = (matches = []) => matches.filter((m) => m.auction?.status !== "completed");
+
+export const stepTitle = (key, match) => (key === "start" && match?.offline && !match.auction ? "Auction done offline" : STEP_TITLES[key]);
 
 // The match to show first: the soonest one that still has work left.
 export function defaultMatch(matches, extras = () => ({})) {

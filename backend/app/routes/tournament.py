@@ -248,7 +248,8 @@ def _team_to_dict(t, captain_names=None):
     return {"id": str(t["_id"]), "name": t["name"], "group": t.get("group"),
             "team_id": str(t["team_id"]) if t.get("team_id") else None, "vice_captain_id": t.get("vice_captain_id"),
             "vice_captain_name": (captain_names or {}).get(t.get("vice_captain_id")),
-            "captain_id": cid, "captain_name": (captain_names or {}).get(cid) if cid else None}
+            "captain_id": cid, "captain_name": (captain_names or {}).get(cid) if cid else None,
+            "jersey": t.get("jersey") or ""}
 
 
 # Matches store a denormalised copy of each team's name (match_slots
@@ -300,6 +301,10 @@ def _schedule_info_by_fixture(fixtures):
             "voting_closes_display": format_ist(window["closes_at"]),
             "auction_id": str(auction["_id"]) if auction else None,
             "auction_status": auction["status"] if auction else None,
+            # "Auction done offline": the match stays in its group and in
+            # history, it just never gets a live auction.
+            "auction_offline": window.get("auction_mode") == "offline",
+            "offline_teams_saved": bool(window.get("offline_teams_saved_at")),
         }
     return info
 
@@ -401,6 +406,11 @@ def update_team(team_id):
         else:
             master_id = (mongo.db.tournament_teams.find_one({"_id": team_oid}) or {}).get("team_id")
             mongo.db.teams.update_one({"_id": master_id}, {"$set": {"name": updates["name"], "key": updates["name"].casefold()}})
+    if "jersey" in data:
+        jersey = " ".join(str(data["jersey"] or "").split())
+        if len(jersey) > 40:
+            return jsonify({"error": "Jersey colour is too long (40 characters at most)"}), 400
+        updates["jersey"] = jersey
     if "vice_captain_id" in data:
         check_vice(data["vice_captain_id"], data.get("captain_id", existing.get("captain_id")))
         updates["vice_captain_id"] = data["vice_captain_id"] or None

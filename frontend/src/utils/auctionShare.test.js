@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildPlayerListText } from "./auctionShare";
+import { buildPlayerListText, buildWhatsAppSummary } from "./auctionShare";
 
 const groups = [
   { category: "power", players: [{ user_id: "3", name: "ravi" }, { user_id: "1", name: "Arun" }, { user_id: "9", name: "Kiran" }] },
@@ -22,5 +22,16 @@ describe("buildPlayerListText", () => {
 
   it("works without match label or captains", () => {
     expect(buildPlayerListText({ groups: [] })).toBe("🏏 *BCC-CVote Auction — Player List*\n0 players in the pool");
+  });
+});
+
+describe("buildWhatsAppSummary jersey", () => {
+  it("adds each team's jersey colour under its name when known", () => {
+    const text = buildWhatsAppSummary({
+      captain_a: { name: "Ravi", team_name: "ROYALS", jersey: "Orange 🍊", roster: [{ name: "Kiran" }] },
+      captain_b: { name: "Sunil", team_name: "HAWKS", roster: [{ name: "Asha" }] },
+    });
+    expect(text).toContain("*Team A — ROYALS*\nJersey: Orange 🍊\nCaptain: Ravi");
+    expect(text).toContain("*Team B — HAWKS*\nCaptain: Sunil");
   });
 });

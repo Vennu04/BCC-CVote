@@ -306,7 +306,9 @@ def test_add_player_with_group_and_automatic_code(client, admin_headers):
     assert r.status_code == 201 and r.get_json()["player"]["team_code"] == "MAHES" and r.get_json()["player"]["auction_category"] == C
     assert add(name="Mahesh R", auto_code=True).get_json()["player"]["team_code"] == "MAHES2"
     assert add(name="X", auto_code=True, auction_category="bad").status_code == 400
-    assert add(name="No Code").status_code == 400  # unchanged for existing screens
+    assert add(name="").status_code == 400
+    auto = add(name="No Code").get_json()  # a code and a random password are made automatically
+    assert auto["player"]["team_code"] == "NOCOD" and len(auto["password"]) == 8 and auto["password"] != "nocod"
 
 
 # ── picking players and groups in one save ──

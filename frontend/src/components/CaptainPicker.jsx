@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import toast from "react-hot-toast";
 import api from "../utils/api";
+import CredentialsCard from "./CredentialsCard";
 import { LoadingState } from "./LoadingState";
 import { Search, X } from "lucide-react";
 
@@ -42,7 +43,7 @@ export default function CaptainPicker({ excludeId, onPick, onCancel, onClear, an
       const res = await api.post("/admin/players", { name: q.trim(), auto_code: true });
       const p = res.data.player;
       if (!anyone) await api.put(`/admin/players/${p.id}`, { role: "captain" });
-      setMade({ ...p, role: anyone ? "player" : "captain", password: res.data.default_password });
+      setMade({ ...p, role: anyone ? "player" : "captain", password: res.data.password || res.data.default_password });
     } catch (err) {
       toast.error(err.response?.data?.error || "Couldn't add them");
     } finally {
@@ -59,7 +60,7 @@ export default function CaptainPicker({ excludeId, onPick, onCancel, onClear, an
         </div>
         {made ? (
           <>
-            <p className="text-brand-ink my-3">Send them this login: code <b>{made.team_code}</b>, password <b>{made.password}</b>. They choose a new password the first time.</p>
+            <CredentialsCard name={made.name} team_code={made.team_code} password={made.password} className="my-3" />
             <button type="button" className="btn-primary min-h-[52px] w-full" onClick={() => onPick(made)}>Done</button>
           </>
         ) : promote ? (

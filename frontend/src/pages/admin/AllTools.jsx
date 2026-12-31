@@ -4,7 +4,7 @@ import api from "../../utils/api";
 import Navbar from "../../components/Navbar";
 import ManageHeader from "../../components/ManageHeader";
 import { useAuth } from "../../context/AuthContext";
-import { canDoDestructive } from "../../utils/roles";
+import { canDoDestructive, canRunAuctions } from "../../utils/roles";
 import { CalendarDays, Vote, PlusCircle, Users, ClipboardCheck, Gavel, FlaskConical, BarChart3, Download, ChevronRight, Shield, SlidersHorizontal, CalendarCheck, Trophy } from "lucide-react";
 
 // Manage › All tools — every admin page from before the guided checklist,
@@ -50,7 +50,7 @@ async function download(endpoint, prefix, ext) {
 
 export default function AllTools() {
   const { user } = useAuth();
-  const tools = TOOLS.filter((t) => !t.fullAdminOnly || canDoDestructive(user));
+  const tools = TOOLS.filter((t) => (!t.fullAdminOnly || canDoDestructive(user)) && (t.section !== "Auction" || canRunAuctions(user)));
   return (
     <div className="min-h-screen bg-brand-ground">
       <Navbar />

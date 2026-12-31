@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft, Coins, Maximize, Minimize, RotateCcw } from "lucide-react";
 import { useAuction } from "../hooks/useAuction";
 import { useAuth } from "../context/AuthContext";
@@ -118,6 +118,9 @@ export default function AuctionTV() {
   }, [auction?.captain_a, auction?.captain_b]);
 
   if (loading) return <div className="min-h-screen bg-brand-navy text-white grid place-items-center text-2xl">Loading…</div>;
+  if (!auction && blocked === "forbidden") {
+    return <Navigate to="/matches" replace state={{ notice: "A live auction is only open to its two captains and the auction admins." }} />;
+  }
   if (!auction) {
     return (
       <div className="min-h-screen bg-brand-navy text-white grid place-items-center text-center p-6">

@@ -44,6 +44,19 @@ export default function Admins() {
     }
   };
 
+  const setAuctions = async (person, allow) => {
+    setBusy(person.id);
+    try {
+      const res = await api.put(`/admin/admins/${person.id}/auctions`, { can_run_auctions: allow });
+      toast.success(res.data?.message || "Saved");
+      load();
+    } catch (err) {
+      toast.error(err.response?.data?.error || "Couldn't change it");
+    } finally {
+      setBusy(null);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-brand-ground">
       <Navbar />
@@ -54,8 +67,14 @@ export default function Admins() {
           {!admins ? <LoadingState /> : (
             <ul className="divide-y divide-gray-100">
               {admins.map((a) => (
-                <li key={a.id} className="flex items-center gap-2 py-2">
-                  <span className="flex-1"><b className="text-brand-ink">{a.name}</b> <span className="text-sm text-brand-muted">· {a.team_code}</span></span>
+                <li key={a.id} className="flex flex-wrap items-center gap-2 py-2">
+                  <span className="flex-1 min-w-[10rem]"><b className="text-brand-ink">{a.name}</b> <span className="text-sm text-brand-muted">· {a.team_code}</span></span>
+                  <label className={`inline-flex items-center gap-2 min-h-[44px] px-2 text-sm font-semibold ${a.permanent ? "text-brand-muted" : "text-brand-ink cursor-pointer"}`}
+                    title={a.permanent ? "The main login can always run auctions" : "Only admins with this on can create, run or watch a live auction"}>
+                    <input type="checkbox" className="w-5 h-5 accent-brand-navy" checked={a.can_run_auctions !== false}
+                      disabled={a.permanent || busy === a.id} onChange={(e) => setAuctions(a, e.target.checked)} />
+                    Can run auctions
+                  </label>
                   {a.permanent ? <span className="text-xs text-brand-muted">main login</span> : (
                     <button type="button" disabled={busy === a.id}
                       onClick={() => requestConfirm(`Take admin rights away from ${a.name}? They keep playing and voting as normal.`, () => setAdmin(a, false))}
@@ -69,7 +88,7 @@ export default function Admins() {
 
         <div className="bg-white rounded-2xl shadow-soft p-4">
           <h2 className="font-black text-brand-ink mb-1">Make someone an admin</h2>
-          <p className="text-sm text-brand-muted mb-2">They can then run auctions, set up matches and manage players. Their login stays the same.</p>
+          <p className="text-sm text-brand-muted mb-2">They can then set up matches, manage players and (unless you switch it off above) run auctions. Their login stays the same.</p>
           <label className="relative block">
             <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-brand-muted" />
             <input className="input-field pl-9" placeholder="Type a name or login code" value={search} onChange={(e) => setSearch(e.target.value)} />

@@ -331,6 +331,18 @@ function StartStep({ match }) {
 
   const openRun = (id) => { try { localStorage.setItem(ACTIVE_AUCTION_KEY, id); } catch { /* ignore */ } navigate("/manage/auction/run"); };
 
+  if (match.offline && !match.auction) {
+    return (
+      <Shell stepKey="start" match={match}>
+        <Question hint={`${match.offline.reason || "Auction done in offline"}${match.offline.by ? ` · marked by ${match.offline.by}` : ""}`}>
+          {match.offline.teams_saved ? "Auction done offline ✓" : "Auction done offline — paste the teams"}
+        </Question>
+        <BigLink to={`/manage/match/${match.slot_id}/offline`}>{match.offline.teams_saved ? "See or correct the teams" : "Paste the two teams"}</BigLink>
+        {match.offline.teams_saved && <BigLink to={`/manage/step/share?slot=${match.slot_id}`} kind="white">Next: share the teams</BigLink>}
+      </Shell>
+    );
+  }
+
   if (match.auction) {
     const st = match.auction.status;
     const createdList = st === "pending" && created ? buildPlayerListText({
@@ -454,12 +466,25 @@ function StartStep({ match }) {
 }
 
 // ---------- share the teams ----------
+// /matches/<slot>/teams → the captain_a/captain_b shape buildWhatsAppSummary reads.
+export function offlineAsAuction(data) {
+  const side = (t) => {
+    const players = t?.players || [];
+    const cap = players.find((p) => p.captain);
+    return { team_name: t?.name, jersey: t?.jersey, name: cap?.name || "", roster: players.filter((p) => p !== cap) };
+  };
+  return { captain_a: side(data.teams?.[0]), captain_b: side(data.teams?.[1]) };
+}
+
 function ShareStep({ match }) {
   const [auction, setAuction] = useState(null);
   const [shared, setShared] = useState(() => wasShared(match.slot_id));
+  const offlineSaved = !match.auction && !!match.offline?.teams_saved;
   useEffect(() => {
     if (match.auction?.status === "completed") api.get(`/auction/${match.auction.id}`).then((r) => setAuction(r.data)).catch(() => {});
-  }, [match.auction]);
+    // Offline auction: the pasted teams, in the same shape as an auction's.
+    else if (offlineSaved) api.get(`/matches/${match.slot_id}/teams`).then((r) => setAuction(offlineAsAuction(r.data))).catch(() => {});
+  }, [match.auction, offlineSaved, match.slot_id]);
   const text = useMemo(() => (auction ? buildWhatsAppSummary(auction) : ""), [auction]);
 
   const copy = async () => {
@@ -472,10 +497,10 @@ function ShareStep({ match }) {
     }
   };
 
-  if (match.auction?.status !== "completed") {
+  if (match.auction?.status !== "completed" && !offlineSaved) {
     return (
       <Shell stepKey="share" match={match}>
-        <Question hint="Finish the auction first.">Nothing to share yet</Question>
+        <Question hint={match.offline ? "Paste the offline teams first." : "Finish the auction first."}>Nothing to share yet</Question>
         <BigLink to={`/manage?slot=${match.slot_id}`} kind="white">Back to This week</BigLink>
       </Shell>
     );

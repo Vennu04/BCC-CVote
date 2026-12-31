@@ -46,6 +46,9 @@ INDEX_SPECS = [
     # Only one tournament can be ongoing, whatever two admins tap at once.
     ("tournaments", "status", {"name": "one_ongoing", "unique": True, "partialFilterExpression": {"status": "active"}}),
     ("teams", "key", {"unique": True}),
+    # Offline auctions: one team sheet per match, so saving again updates it.
+    ("match_teams", "window_id", {"unique": True}),
+    ("match_teams", "slot_id", {}),
     ("tournament_teams", [("tournament_id", 1), ("team_id", 1)],
      {"unique": True, "partialFilterExpression": {"team_id": {"$exists": True}}}),
 ]

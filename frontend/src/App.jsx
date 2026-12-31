@@ -38,6 +38,8 @@ const Attendance = lazy(() => import("./pages/admin/Attendance"));
 const VotingWindow = lazy(() => import("./pages/admin/VotingWindow"));
 const AdminAuction = lazy(() => import("./pages/admin/Auction"));
 const AdminTournament = lazy(() => import("./pages/admin/Tournament"));
+const OfflineAuction = lazy(() => import("./pages/admin/OfflineAuction"));
+const MatchTeams = lazy(() => import("./pages/MatchTeams"));
 
 function RouteLoading() {
   return (
@@ -77,6 +79,7 @@ export default function App() {
           <Route path="/matches"         element={<ProtectedRoute><Matches /></ProtectedRoute>} />
           <Route path="/matches/groups"  element={<ProtectedRoute><Matches /></ProtectedRoute>} />
           <Route path="/matches/whos-in" element={<ProtectedRoute><Matches /></ProtectedRoute>} />
+          <Route path="/matches/:slotId/teams" element={<ProtectedRoute><MatchTeams /></ProtectedRoute>} />
           <Route path="/stats"           element={<ProtectedRoute><Stats /></ProtectedRoute>} />
           <Route path="/stats/knockout"  element={<ProtectedRoute><Stats /></ProtectedRoute>} />
           <Route path="/me"              element={<ProtectedRoute><Me /></ProtectedRoute>} />
@@ -88,6 +91,7 @@ export default function App() {
           {/* Manage hubs */}
           <Route path="/manage"                     element={<AdminRoute><ThisWeek /></AdminRoute>} />
           <Route path="/manage/step/:step"          element={<AdminRoute><GuidedStep /></AdminRoute>} />
+          <Route path="/manage/match/:slotId/offline" element={<AdminRoute><OfflineAuction /></AdminRoute>} />
           <Route path="/manage/tools"               element={<AdminRoute><AllTools /></AdminRoute>} />
           <Route path="/manage/tools/votes"         element={<AdminRoute><VotesInsights /></AdminRoute>} />
           <Route path="/manage/tools/admins"        element={<AdminRoute><AdminsPage /></AdminRoute>} />

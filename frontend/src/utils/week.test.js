@@ -56,3 +56,19 @@ describe("This week steps", () => {
     expect(defaultMatch([finished, base], (id) => (id === "done" ? { shared: true } : {})).slot_id).toBe("s1");
   });
 });
+
+describe("This week — auction done offline", () => {
+  const offline = { ...base, offline: { reason: "Auction done in offline", by: "Admin", teams_saved: false } };
+  it("pasting the teams is the auction step, with its own title and link; share waits for it", () => {
+    const steps = computeSteps(offline);
+    const start = steps.find((s) => s.key === "start");
+    expect(start).toMatchObject({ title: "Auction done offline", to: "/manage/match/s1/offline", done: false });
+    expect(steps.find((s) => s.key === "share").lock).toBe("Paste the offline teams first");
+    expect(steps.find((s) => s.key === "attend").lock).toBeNull();
+  });
+  it("saved teams count as the auction and the attendance", () => {
+    const st = states({ ...offline, voting: { state: "closed" }, offline: { ...offline.offline, teams_saved: true }, attendance_credited: 24 });
+    expect([st.attend, st.start, st.share]).toEqual(["done", "done", "now"]);
+  });
+});
+

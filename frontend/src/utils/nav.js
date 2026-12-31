@@ -1,4 +1,4 @@
-import { isStaff, isVoter, canDoDestructive } from "./roles";
+import { isStaff, isVoter, canDoDestructive, canRunAuctions } from "./roles";
 
 // Single source of truth for the app's navigation — the bottom tab bar
 // (phones), the left sidebar (laptops) and the Manage hub sub-tabs all read
@@ -9,13 +9,16 @@ import { isStaff, isVoter, canDoDestructive } from "./roles";
 // Staff swap Stats for Manage: four of the five admins are also captains, so
 // they still need Home and the live Auction tab; Stats stays one tap away
 // under Me and in the laptop sidebar.
-export function tabsFor(user) {
+// The Auction tab is only for people who can open a live auction: admins
+// who run auctions, and a captain while their own auction is live
+// (`liveAuction`). Everyone else sees the final teams under Matches.
+export function tabsFor(user, { liveAuction = false } = {}) {
   if (!user) return [];
   const voter = isVoter(user);
   const tabs = [];
   if (voter) tabs.push({ key: "home", label: "Home", to: "/home" });
   tabs.push({ key: "matches", label: "Matches", to: "/matches" });
-  if (voter) tabs.push({ key: "auction", label: "Auction", to: "/auction" });
+  if (voter && (canRunAuctions(user) || liveAuction)) tabs.push({ key: "auction", label: "Auction", to: "/auction" });
   if (isStaff(user)) tabs.push({ key: "manage", label: "Manage", to: "/manage" });
   else tabs.push({ key: "stats", label: "Stats", to: "/stats" });
   tabs.push({ key: "me", label: "Me", to: "/me" });
@@ -61,7 +64,8 @@ export function manageTopFor(hub) {
 
 export function hubsFor(user) {
   const full = canDoDestructive(user);
-  return HUBS.map((h) => ({ ...h, subs: h.subs.filter((s) => full || !s.fullAdminOnly) }));
+  return HUBS.filter((h) => h.key !== "auction" || canRunAuctions(user))
+    .map((h) => ({ ...h, subs: h.subs.filter((s) => full || !s.fullAdminOnly) }));
 }
 
 // Old addresses keep working — bookmarks and links in WhatsApp messages

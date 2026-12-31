@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { Navigate } from "react-router-dom";
+import { useAuth } from "../context/AuthContext";
+import { canRunAuctions } from "../utils/roles";
 import api from "../utils/api";
 import Navbar from "../components/Navbar";
 import PageHeader from "../components/PageHeader";
@@ -28,6 +30,7 @@ const rulesText = (r) => [
 // Auction tab when no auction is live — jumps straight into a live one.
 export default function AuctionHome() {
   const liveAuctionId = useMyAuction();
+  const { user } = useAuth();
   const [rules, setRules] = useState(DEFAULT_RULES);
   const [live, setLive] = useState([]);
   useEffect(() => { api.get("/settings/auction-rules").then((r) => setRules(r.data.rules)).catch(() => {}); }, []);
@@ -38,6 +41,9 @@ export default function AuctionHome() {
     return () => clearInterval(t);
   }, []);
   if (liveAuctionId) return <Navigate to={`/auction/${liveAuctionId}`} replace />;
+  // Live auctions are only for their two captains and the auction admins;
+  // anyone else lands on Matches, where the final teams appear.
+  if (user && !canRunAuctions(user)) return <Navigate to="/matches" replace />;
 
   return (
     <div className="min-h-screen bg-brand-ground">

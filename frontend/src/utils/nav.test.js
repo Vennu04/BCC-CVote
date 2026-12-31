@@ -12,9 +12,16 @@ const captainAdmin = { role: "captain", is_admin: true };
 const keys = (u) => tabsFor(u).map((t) => t.key);
 
 describe("bottom tabs", () => {
-  it("players and captains get Home · Matches · Auction · Stats · Me", () => {
-    expect(keys(player)).toEqual(["home", "matches", "auction", "stats", "me"]);
-    expect(keys(captain)).toEqual(["home", "matches", "auction", "stats", "me"]);
+  it("players and captains get Home · Matches · Stats · Me — plus Auction while their own auction is live", () => {
+    expect(keys(player)).toEqual(["home", "matches", "stats", "me"]);
+    expect(keys(captain)).toEqual(["home", "matches", "stats", "me"]);
+    expect(tabsFor(captain, { liveAuction: true }).map((t) => t.key)).toEqual(["home", "matches", "auction", "stats", "me"]);
+  });
+  it("admins whose auction switch is off lose the Auction tab and hub", () => {
+    const off = { role: "captain", is_admin: true, can_run_auctions: false };
+    expect(keys(off)).toEqual(["home", "matches", "manage", "me"]);
+    expect(hubsFor(off).map((h) => h.key)).not.toContain("auction");
+    expect(hubsFor(captainAdmin).map((h) => h.key)).toContain("auction");
   });
   it("captains with admin rights keep Home and Auction, and get Manage instead of Stats", () => {
     expect(keys(captainAdmin)).toEqual(["home", "matches", "auction", "manage", "me"]);

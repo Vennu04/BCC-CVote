@@ -6,46 +6,23 @@ import ManageHeader from "../../components/ManageHeader";
 import { LoadingState, EmptyState } from "../../components/LoadingState";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import { useConfirm } from "../../hooks/useConfirm";
-import { UserPlus, Edit2, Check, X, Shield, KeyRound, ChevronDown, ChevronUp, Search, Copy } from "lucide-react";
+import { UserPlus, Edit2, Check, X, Shield, KeyRound, ChevronDown, ChevronUp, Search } from "lucide-react";
 import { CATEGORIES, CATEGORY_ORDER } from "../../utils/categories";
 import CategoryTag from "../../components/CategoryTag";
+import CredentialsCard from "../../components/CredentialsCard";
 
-// Both password-generation flows (Add Player's default password, Reset
-// Password's temp password) used to leave admin reading the value out of a
-// toast and retyping it into WhatsApp by hand. Same clipboard pattern as
-// admin/Auction.jsx's "Copy Teams"/"Copy Practice Link" buttons, just
-// surfaced inside the toast itself since there's no persistent card here to
-// hang a button off of.
-function showPasswordToast(label, password) {
-  toast.custom(
-    (t) => (
-      <div
-        className={`flex items-center gap-3 max-w-sm bg-white border border-gray-200 shadow-soft-lg rounded-xl px-4 py-3 ${
-          t.visible ? "animate-enter" : "animate-leave"
-        }`}
-      >
-        <div className="min-w-0">
-          <p className="text-sm text-gray-700">{label}</p>
-          <p className="text-sm font-mono font-semibold text-pitch-700 truncate">{password}</p>
-        </div>
-        <button
-          type="button"
-          onClick={async () => {
-            try {
-              await navigator.clipboard.writeText(password);
-              toast.success("Copied", { duration: 1500 });
-            } catch {
-              toast.error("Couldn't copy — your browser may be blocking clipboard access");
-            }
-          }}
-          className="icon-btn shrink-0 text-pitch-600 hover:bg-pitch-50"
-          aria-label="Copy password"
-        >
-          <Copy size={16} />
-        </button>
+// A login just made or reset, shown once with Copy code / Copy password /
+// Copy both — in a dialog rather than a toast, so it can't vanish before the
+// admin has sent it on.
+function LoginDialog({ login, onClose }) {
+  if (!login) return null;
+  return (
+    <div className="fixed inset-0 z-50 bg-black/40 grid place-items-end sm:place-items-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-label="New login">
+      <div className="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl p-5">
+        <CredentialsCard {...login} />
+        <button type="button" className="btn-primary min-h-[52px] w-full mt-3" onClick={onClose}>Done</button>
       </div>
-    ),
-    { duration: 15000 }
+    </div>
   );
 }
 
@@ -103,6 +80,7 @@ export default function ManagePlayers() {
   const [showForm, setShowForm]   = useState(false);
   const [editId, setEditId]       = useState(null);
   const [form, setForm]           = useState({ role: "player", name: "", team_code: "", password: "" });
+  const [login, setLogin]         = useState(null); // a login to show once (add / reset)
   const [editRow, setEditRow]     = useState({ name: "", team_code: "", password: "", team_name: "" });
   const [submitting, setSubmitting] = useState(false);
   const [resettingPassword, setResettingPassword] = useState(null);
@@ -172,7 +150,8 @@ export default function ManagePlayers() {
         name: form.name, team_code: form.team_code, password: form.password,
       });
       const added = res.data.captain || res.data.player;
-      showPasswordToast(`${added.name} added! Password:`, res.data.default_password);
+      setLogin({ name: added.name, team_code: res.data.team_code || added.team_code,
+        password: res.data.password || res.data.default_password, title: `✓ ${added.name} added` });
       setForm({ role: "player", name: "", team_code: "", password: "" });
       setShowForm(false);
       fetchPlayers();
@@ -274,7 +253,8 @@ export default function ManagePlayers() {
       setResettingPassword(p.id);
       try {
         const res = await api.post(`/admin/${endpointFor(p)}/${p.id}/reset-password`);
-        showPasswordToast(`${p.name}'s temporary password:`, res.data.temp_password);
+        setLogin({ name: p.name, team_code: res.data.team_code || p.team_code, password: res.data.password || res.data.temp_password,
+          title: `${p.name}'s new password` });
         await fetchPlayers();
       } catch (err) {
         toast.error(err.response?.data?.error || "Failed to reset password");
@@ -405,13 +385,13 @@ export default function ManagePlayers() {
                   onChange={e => setForm({ ...form, name: e.target.value })} required />
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Login Code *</label>
-                <input className="input-field uppercase" placeholder={form.role === "captain" ? "MI" : "ABH"} value={form.team_code}
-                  onChange={e => setForm({ ...form, team_code: e.target.value.toUpperCase() })} required maxLength={6} />
+                <label className="block text-sm font-medium text-gray-700 mb-1">Login Code (optional)</label>
+                <input className="input-field uppercase" placeholder="Made from the name" value={form.team_code}
+                  onChange={e => setForm({ ...form, team_code: e.target.value.toUpperCase() })} maxLength={6} />
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Password (optional)</label>
-                <input className="input-field" type="password" placeholder="Defaults to login code"
+                <input className="input-field" type="password" placeholder="A random one is made for you"
                   value={form.password} onChange={e => setForm({ ...form, password: e.target.value })} />
               </div>
             </div>
@@ -935,6 +915,7 @@ export default function ManagePlayers() {
       </div>
 
       <ConfirmDialog {...confirmProps} />
+      <LoginDialog login={login} onClose={() => setLogin(null)} />
     </div>
   );
 }

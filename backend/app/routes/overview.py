@@ -55,8 +55,10 @@ def _window_state(window):
 
 
 def _steps(state, available, credited, odd, auction_status, saved=False):
+    # An auction done offline counts as done once its teams are saved
+    # ("offline_done"); just marked, it still waits for the teams.
     voting_done = state == "closed" or auction_status is not None
-    auction_done = auction_status == "completed"
+    auction_done = auction_status in ("completed", "offline_done")
     attendance_done = auction_done or saved or (available > 0 and credited >= available)
     categories_done = auction_status is not None or (voting_done and not odd)
     steps = []
@@ -126,6 +128,9 @@ def admin_overview():
         attendance_saved = bool((window or {}).get("attendance_saved_at"))
         auction = mongo.db.auctions.find_one({"window_id": wid}, sort=[("created_at", -1)]) if wid else None
         auction_status = auction.get("status") if auction else None
+        offline = (window or {}).get("auction_mode") == "offline"
+        if offline and not auction:
+            auction_status = "offline_done" if window.get("offline_teams_saved_at") else "offline"
 
         auction_date = match_date - timedelta(days=1)
         is_weekend = match_date.weekday() in WEEKEND_WEEKDAYS
@@ -155,10 +160,16 @@ def admin_overview():
             "attendance_saved": attendance_saved,
             "sitting_out": sum(1 for uid in available_ids if uid in plan["sit_out"]),
             "auction": {"id": str(auction["_id"]), "status": auction_status} if auction else None,
+            "offline": {"reason": window.get("offline_reason"), "by": window.get("offline_by_name"),
+                        "teams_saved": bool(window.get("offline_teams_saved_at"))} if offline else None,
             "steps": _steps(state, len(available_ids), credited, odd, auction_status, attendance_saved),
         })
 
-        if auction_status == "completed":
+        if auction_status in ("completed", "offline_done"):
+            continue
+        if offline:
+            todos.append({"level": "gold", "title": "Paste the teams of the offline auction", "detail": f"{label} · {match_date.strftime('%a %d %b')}",
+                          "link": f"/manage/match/{sid}/offline"})
             continue
         where = f"{label} · {match_date.strftime('%a %d %b')}"
         h, m = AUCTION_EVENING_START

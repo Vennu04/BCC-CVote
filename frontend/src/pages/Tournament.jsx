@@ -1,7 +1,10 @@
 import { groupLabel } from "../utils/groupLabel";
 import { useState, useEffect, useCallback } from "react";
 import { useAuth } from "../context/AuthContext";
-import { isStaff } from "../utils/roles";
+import { canRunAuctions, isStaff } from "../utils/roles";
+import toast from "react-hot-toast";
+import ConfirmDialog from "../components/ConfirmDialog";
+import { useConfirm } from "../hooks/useConfirm";
 import { matchActions } from "../utils/matchActions";
 import MatchActionsSheet from "../components/MatchActionsSheet";
 import CallOffDialog from "../components/CallOffDialog";
@@ -30,6 +33,7 @@ export function TournamentView({ view, onLoaded }) {
   const [callingOff, setCallingOff] = useState(null);
   const [closing, setClosing] = useState(null);
   const closeSheet = useCallback(() => setOpen(null), []);
+  const { confirmProps, requestConfirm } = useConfirm();
 
   useEffect(() => { api.get("/tournaments").then((r) => setTournaments(r.data.tournaments || [])).catch(() => {}); }, []);
 
@@ -130,6 +134,7 @@ export function TournamentView({ view, onLoaded }) {
   const isCurrent = !tournamentId || tournamentId === tournament?.id;
   const ctx = {
     staff: isStaff(user),
+    canWatch: canRunAuctions(user),
     captainTeamIds: teams.filter((t) => user?.id && (t.captain_id === user.id || t.vice_captain_id === user.id)).map((t) => t.id),
     today,
   };
@@ -149,7 +154,16 @@ export function TournamentView({ view, onLoaded }) {
         onAction={(key) => {
           if (key === "calloff") { setCallingOff(open); setOpen(null); }
           if (key === "close") { setClosing(open); setOpen(null); }
+          if (key === "offline_undo") {
+            const f = open; setOpen(null);
+            requestConfirm(`Undo “Auction done offline” for ${f.team1_name} vs ${f.team2_name}? Its saved teams and their attendance are removed (new player accounts stay). The match can then have a live auction.`,
+              async () => {
+                try { const r = await api.delete(`/admin/match/${f.match_slot_id}/offline`); toast.success(r.data?.message || "Undone"); fetchData(); }
+                catch (err) { toast.error(err.response?.data?.error || "Couldn't undo"); }
+              });
+          }
         }} />}
+      <ConfirmDialog {...confirmProps} />
       {callingOff && <CallOffDialog fixture={callingOff} onClose={() => setCallingOff(null)} onDone={() => { setCallingOff(null); fetchData(); }} />}
       {closing && <CloseMatchDialog fixture={closing} onClose={() => setClosing(null)} onDone={() => { setClosing(null); fetchData(); }} />}
     </>
@@ -191,6 +205,7 @@ function FixtureCard({ f, tappable, onOpen }) {
       <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-brand-muted">
         {f.venue && <span className="flex items-center gap-1"><MapPin size={12} /> {f.venue}</span>}
         {f.result && <span className="text-pitch-700 font-semibold">{f.result}</span>}
+        {f.auction_offline && <span className="text-amber-800 font-semibold">Auction done offline{f.offline_teams_saved ? " · teams saved" : ""}</span>}
         {!f.result && f.called_off?.length > 0 && (() => {
           const last = f.called_off[f.called_off.length - 1];
           return <span className="text-[#a1251b] font-semibold">Called off {last.date ? formatDateDisplay(last.date) : ""} · {last.reason}{f.called_off.length > 1 ? ` (${f.called_off.length}×)` : ""}</span>;

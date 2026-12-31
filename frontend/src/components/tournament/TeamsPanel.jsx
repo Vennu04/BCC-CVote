@@ -69,6 +69,7 @@ export default function TeamsPanel({ tournament, teams, onChange, readOnly, star
                   </button>
                 ))}
               </div>
+              <JerseyField team={t} readOnly={readOnly} onSave={(jersey) => setPerson(t, "jersey", jersey)} />
             </li>
           ))}
         </ul>
@@ -196,5 +197,21 @@ function CopyTeams({ base, tournament, onDone }) {
         </>
       )}
     </div>
+  );
+}
+
+// The team's jersey colour (e.g. "Orange 🍊"). Added to the teams copied for
+// WhatsApp after an auction; an offline import fills it in from the paste.
+function JerseyField({ team, readOnly, onSave }) {
+  const [value, setValue] = useState(team.jersey || "");
+  useEffect(() => setValue(team.jersey || ""), [team.jersey]);
+  if (readOnly) return team.jersey ? <p className="text-sm text-brand-muted mt-1">Jersey: <b className="text-brand-ink">{team.jersey}</b></p> : null;
+  const changed = value.trim() !== (team.jersey || "");
+  return (
+    <form className="flex gap-2 mt-2" onSubmit={(e) => { e.preventDefault(); if (changed) onSave(value.trim()); }}>
+      <input className="input-field min-h-[44px] flex-1" placeholder="Jersey colour (optional)" aria-label={`${team.name} jersey colour`}
+        value={value} maxLength={40} onChange={(e) => setValue(e.target.value)} />
+      {changed && <button type="submit" className="btn-primary min-h-[44px] px-4 text-sm">Save</button>}
+    </form>
   );
 }
