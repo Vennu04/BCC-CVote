@@ -806,7 +806,7 @@ export default function AdminAuction() {
                 </div>
                 <div className="flex items-center justify-center gap-3">
                   <button onClick={handleStart} disabled={starting} className="btn-primary flex items-center gap-2 text-sm py-2 px-4">
-                    <PlayCircle size={16} /> {starting ? "Starting…" : "Start Auction (25 min clock)"}
+                    <PlayCircle size={16} /> {starting ? "Starting…" : `Start Auction (${auction.session_minutes || 25} min clock)`}
                   </button>
                   <button onClick={handleCancelPending} className="flex items-center gap-1 text-xs text-red-600 hover:text-red-800 active:text-red-800 min-h-[44px] px-2 -my-2 transition-colors duration-150">
                     <StopCircle size={13} /> Cancel
