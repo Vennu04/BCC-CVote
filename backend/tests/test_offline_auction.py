@@ -418,3 +418,20 @@ def test_auction_payload_carries_each_teams_jersey(client, admin_headers, make_a
     team = mongo.db.tournament_teams.find_one({"name": "ROYALS"})
     r = client.put(f"/api/admin/tournament/teams/{team['_id']}", json={"jersey": "Blue 💙"}, headers=admin_headers)
     assert r.status_code == 200 and r.get_json()["team"]["jersey"] == "Blue 💙"
+
+
+def test_after_saving_the_teams_the_match_can_be_closed(client, admin_headers, match):
+    """Offline auction → teams pasted (attendance) → close the match with its
+    result, from the same screen. The fixture's date is today in the fixture
+    above; close only needs the date to have come."""
+    client.post(_url(match), headers=admin_headers)
+    _, r = _import(client, admin_headers, match, choices=_choices(match))
+    fx = r.get_json()["fixture"]
+    assert fx["team1_name"] == "NIRUP NINJAS" and fx["result"] is None
+    from app.utils.time_utils import now_ist
+    mongo.db.tournament_fixtures.update_one({"_id": ObjectId(fx["id"])}, {"$set": {"date": now_ist().date().isoformat()}})
+    res = client.post(f"/api/admin/tournament/fixtures/{fx['id']}/close", json={"outcome": "team1", "note": "by 12 runs"}, headers=admin_headers)
+    assert res.status_code == 200, res.get_json()
+    state = client.get(_url(match), headers=admin_headers).get_json()
+    assert state["fixture"]["result"] and state["offline"] and len(_credits(match)) == 24  # closing keeps teams and attendance
+

@@ -65,10 +65,15 @@ describe("This week — auction done offline", () => {
     expect(start).toMatchObject({ title: "Auction done offline", to: "/manage/match/s1/offline", done: false });
     expect(steps.find((s) => s.key === "share").lock).toBe("Paste the offline teams first");
     expect(steps.find((s) => s.key === "attend").lock).toBeNull();
+    expect(steps.find((s) => s.key === "votes")).toMatchObject({ done: true, detail: "Not needed — auction done offline" });
+    expect(start.detail).toBe("Paste the two teams");
+    expect(steps.find((s) => s.state === "now").key).toBe("attend");
   });
   it("saved teams count as the auction and the attendance", () => {
-    const st = states({ ...offline, voting: { state: "closed" }, offline: { ...offline.offline, teams_saved: true }, attendance_credited: 24 });
-    expect([st.attend, st.start, st.share]).toEqual(["done", "done", "now"]);
+    const m = { ...offline, offline: { ...offline.offline, teams_saved: true }, attendance_credited: 24 };
+    const st = states(m);
+    expect([st.votes, st.attend, st.start, st.share]).toEqual(["done", "done", "done", "now"]);
+    expect(computeSteps(m).find((s) => s.key === "start").detail).toBe("Teams saved · 24 players attended");
   });
 });
 
